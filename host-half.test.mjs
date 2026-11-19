@@ -1096,9 +1096,15 @@ function makeRouteCall({ method = "GET", url, headers = {} } = {}) {
 }
 
 /** Drive one route handler to completion and report what it answered. */
+/** 被判过准入的请求：夹具用它表达「平台已经放行，并把 peer 交给了 handler」
+ * （0.6.2 起 `WebRoute.handler(req, res, peer?)` 的第三个参数）。 */
+const ADMITTED_PEER = Object.freeze({ id: "peer-admitted" });
+
 async function callRoute(route, options) {
 	const { req, res } = makeRouteCall(options);
-	await route.handler(req, res);
+	// 0.6.2：平台的准入结果以第三个参数交给 handler（`WebRoute.handler(req, res, peer?)`）。
+	// 夹具用 `options.peer` 表达「这个请求被准入过」，缺省即「没有 peer」。
+	await route.handler(req, res, options?.peer);
 	return res;
 }
 
@@ -1744,7 +1750,7 @@ const exportRoute = routeEnv.routes.find((route) => route.path === "/team-link/e
 let routeResult;
 // 批次 1 (§4.1 ③): the fixture now states its method — a real IncomingMessage
 // always carries one, and the route has a method whitelist to answer.
-await exportRoute.handler({ method: "GET", url: "/team-link/export?session=../../escaped&format=md" }, { writeHead(code, headers) { routeResult = { code, headers }; }, end() {} });
+await exportRoute.handler({ method: "GET", url: "/team-link/export?session=../../escaped&format=md" }, { writeHead(code, headers) { routeResult = { code, headers }; }, end() {} }, ADMITTED_PEER);
 check("评审 #2: the download header uses the same invariant (no separator can reach content-disposition)", routeResult.code === 200 && routeResult.headers["content-disposition"] === 'attachment; filename=".._.._escaped.md"');
 
 // ---------------------------------------------------------------------------
@@ -2292,8 +2298,8 @@ function teamRow({ name = "night-shift", writer = "coordinator", current = "sess
 
 /** A plugin environment whose `team-link` namespace is seeded with a roster.
  * `selfCwd` points the caller at the throwaway workspace the blackboard lives in. */
-function teamEnv({ teams = [], askScript = [], omitUserQuestions = false, selfCwd = TEAM_WS, extraAgents = [], sessions = [], workspaceRegistryOptions = undefined, omitWorkspaceRegistry = false } = {}) {
-	const env = setup({ sessions, useSettings: true, askScript, selfCwd, omitUserQuestions, extraAgents, workspaceRegistryOptions, omitWorkspaceRegistry });
+function teamEnv({ teams = [], askScript = [], omitUserQuestions = false, selfCwd = TEAM_WS, extraAgents = [], sessions = [], workspaceRegistryOptions = undefined, omitWorkspaceRegistry = false, projectionsReadings = undefined } = {}) {
+	const env = setup({ sessions, useSettings: true, askScript, selfCwd, omitUserQuestions, extraAgents, workspaceRegistryOptions, omitWorkspaceRegistry, projectionsReadings });
 	const ns = env.settings.namespaces.get("team-link");
 	ns.data.teams = structuredClone(teams);
 	return { ...env, ns, store: () => ns.data.teams };
@@ -7902,65 +7908,76 @@ const fenceRoute = fenceEnv.routes.find((route) => route.path === "/team-link/ex
 
 // U1 (a) — the decision itself, as a pure function on the frozen `__testing`
 // surface (§4.1 ②'s 可测面): no HTTP fixture is needed to read the verdict.
-const exportGateRejection = __testing.exportGateRejection;
-// A SEPARATE instance for the pure-function case: `calls` below is the witness
-// that the ROUTE consulted the fence, and the direct calls here would otherwise
-// be counted as if the handler had made them.
-const fencedService = makeFencedConnection().service;
-check("U1（纯函数）: the `connection + req → 状态码|null` decision is a pure function on the frozen `__testing` surface — cross-site Host 403, unauthenticated 401, authenticated `null`, and a fence that is absent or THROWS is 503 (fail-closed)",
-	typeof exportGateRejection === "function"
-	&& exportGateRejection(fencedService, { headers: { host: "evil.example:3080" } }) === 403
-	&& exportGateRejection(fencedService, { headers: { host: "127.0.0.1:3080" } }) === 401
-	&& exportGateRejection(fencedService, { headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } }) === null
-	&& exportGateRejection(undefined, { headers: {} }) === 503
-	&& exportGateRejection({}, { headers: {} }) === 503
-	&& exportGateRejection({ requestRejection() { throw new Error("fence exploded"); } }, { headers: {} }) === 503
+const admissionRejection = __testing.admissionRejection;
+check("U1（纯函数）: 「有没有被准入 → 状态码|null」是 `__testing` 冻结面上的纯函数 —— 平台交来的 peer ⇒ null（放行），peer 缺席 / null ⇒ 503（fail-closed）",
+	typeof admissionRejection === "function"
+	&& admissionRejection(ADMITTED_PEER) === null
+	&& admissionRejection(undefined) === 503
+	&& admissionRejection(null) === 503
 	&& Object.isFrozen(__testing));
 
-// U1 (b) — the same verdict through the REAL handler, with the platform's own
-// rule (Host/Origin → 403) installed in the connection stub.
-const crossSite = await callRoute(fenceRoute, {
-	method: "GET",
-	url: "/team-link/export?session=session-fence&format=json",
-	headers: { host: "evil.example:3080", origin: "http://evil.example", "sec-fetch-site": "cross-site" },
-});
-check("U1: a cross-site request no longer receives data — 403 with the official body, no session id, no session text, and `sessionQuery.readSession` was never called",
-	crossSite.statusCode === 403 && crossSite.body === "forbidden"
-	&& !crossSite.body.includes("栅栏夹具正文") && !crossSite.body.includes("session-fence")
-	&& fenceEnv.query.readSessionCalls.length === 0);
-check("U1: ... and the refusal came from the PLATFORM fence: the route handed the request to `connection.requestRejection` verbatim (the first call it saw carries the cross-site Host)",
-	fenceEnv.connection.calls.length === 1 && fenceEnv.connection.calls[0]?.headers?.host === "evil.example:3080");
-const unauthenticated = await callRoute(fenceRoute, {
+// U1 (b) — 平台准入之后才轮到 handler：没有 peer 就没有字节（fail-closed），有 peer 就照常服务。
+// 跨站 / 未登录这两档由平台在**路由之前**拒掉（见下面那条 `auth: "required"` 契约断言），
+// handler 根本不会跑到 —— 所以这里测的是「handler 自己那一半」，而不是重放平台的规则。
+const noPeer = await callRoute(fenceRoute, {
 	method: "GET",
 	url: "/team-link/export?session=session-fence&format=json",
 	headers: { host: "127.0.0.1:3080" },
 });
-check("U1: ... the fence's 401 branch is written back the same way (same-origin but no authentication cookie) and still reads no session at all",
-	unauthenticated.statusCode === 401 && unauthenticated.body === "unauthorized"
-	&& fenceEnv.connection.calls.length === 2 && fenceEnv.query.readSessionCalls.length === 0);
-
-// The second layer (§4.1 ②: 请求期纵深). Mount-time gating alone would leave the
-// window where the fence service is torn down after the route mounted; the
-// handler re-reads it, so that window is fail-closed too.
-const tornEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS }, connectionStub: makeFencedConnection() });
-const tornRoute = tornEnv.routes.find((route) => route.path === "/team-link/export");
-const savedRejection = tornEnv.connection.service.requestRejection;
-delete tornEnv.connection.service.requestRejection;
-const torn = await callRoute(tornRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=json", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } });
-tornEnv.connection.service.requestRejection = savedRejection;
-check("U1 对照（请求期纵深）: with the fence gone AFTER the mount the handler re-checks and ends with 503 instead of serving — no unguarded route exists in any timing (§5 B2)",
-	torn.statusCode === 503 && torn.body === "unavailable" && tornEnv.query.readSessionCalls.length === 0);
-
-// U5 — the trusted, authenticated caller is unaffected (the fence tightens the
-// route, it does not replace it).
-const trusted = await callRoute(fenceRoute, {
+check("U1（无 peer ⇒ 503）: handler 拿不到准入结果时**一个字节都不给** —— 503 + `unavailable`，没有会话 id、没有正文，且 `sessionQuery.readSession` 一次都没被调用（§5 B2 fail-closed）",
+	noPeer.statusCode === 503 && noPeer.body === "unavailable"
+	&& !noPeer.body.includes("栅栏夹具正文") && !noPeer.body.includes("session-fence")
+	&& fenceEnv.query.readSessionCalls.length === 0);
+const withPeer = await callRoute(fenceRoute, {
 	method: "GET",
 	url: "/team-link/export?session=session-fence&format=md",
 	headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" },
+	peer: ADMITTED_PEER,
+});
+check("U1 对照（有 peer ⇒ 服务）: 同一台 handler、同一条路由，平台交来 peer 时照常出字节 —— 上面那条 503 因此不是「什么都拒」的空断言",
+	withPeer.statusCode === 200 && withPeer.body.includes("栅栏夹具正文"));
+
+// ★ 0.6.2 适配回归锁（本次改动的**红相**本体）：宿主 0.2.2-rc.2 删掉了
+// `connection.requestRejection`，而 0.6.1 把它当成挂载前置条件 ⇒ 两条读路由在新宿主上
+// **一条都没注册**。下面两条把「connection 缺席 / connection 没有那个方法」都钉成
+// 「路由照样挂上」—— 这正是当时缺、而修好之前会红的那组断言。
+check("U2（★ 适配回归锁）: connection 服务**缺席**时两条读路由照样挂上，且不再为此打降级行（旧实现的挂载门在这里返回 no-connection ⇒ 零路由）",
+	(() => {
+		const env = setup({ sessions: [], omitConnection: true });
+		const warns = env.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
+		return env.routes.length === 2 && warns.length === 0 && env.tool("team_link_export") !== undefined;
+	})());
+check("U2 对照（★ 适配回归锁）: connection 在场但没有 `requestRejection`（= DSH 0.2.2-rc.5 的真实形状）时同样照挂（旧实现在这里返回 no-rejection ⇒ 零路由）",
+	(() => {
+		const env = setup({ sessions: [], connectionWithoutRejection: true });
+		const warns = env.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
+		return env.routes.length === 2 && warns.length === 0;
+	})());
+check("U2 契约（路由级准入）: 两条读路由都显式声明 `auth: \"required\"`、且都是 exact 路由 —— handler 里那一半的 fail-closed 之前，平台会先在路由之前完成准入（0.2.2-rc.2 起的契约）",
+	(() => {
+		const env = setup({ sessions: [] });
+		return env.routes.length === 2 && env.routes.every((route) => route.auth === "required" && route.kind === "exact");
+	})());
+
+// 挂载期那次「服务还没激活」的窗口仍然只留一行 warn（与准入无关的那半条既有契约）。
+const tornEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS } });
+const tornRoute = tornEnv.routes.find((route) => route.path === "/team-link/export");
+check("U1 对照（请求期纵深）: 路由挂上之后，一次**没有 peer** 的请求仍然以 503 收尾而不是服务 —— 任何时序下都不存在一条「没人守」的路由（§5 B2）",
+	(await callRoute(tornRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=json", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } })).statusCode === 503);
+
+// U5 — 已准入的调用方拿到的东西一字未变（准入收紧的是「谁进来」，不是「进来给什么」）。
+// 用**独立夹具**：readSession 的计数判据必须只看到本次那一次读（fenceEnv 在上面已经服务过一次）。
+const trustedEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS } });
+const trustedRoute = trustedEnv.routes.find((route) => route.path === "/team-link/export");
+const trusted = await callRoute(trustedRoute, {
+	method: "GET",
+	url: "/team-link/export?session=session-fence&format=md",
+	headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" },
+	peer: ADMITTED_PEER,
 });
 check("U5: a trusted, authenticated request is served exactly as before — 200, the same content-disposition filename invariant, and this time the session really was read",
 	trusted.statusCode === 200 && trusted.headers?.["content-disposition"] === 'attachment; filename="session-fence.md"'
-	&& trusted.body.includes("栅栏夹具正文") && fenceEnv.query.readSessionCalls.join(",") === "session-fence");
+	&& trusted.body.includes("栅栏夹具正文") && trustedEnv.query.readSessionCalls.join(",") === "session-fence");
 
 // U6 — the method whitelist (§4.1 ③), mirroring the official open-in-app shape:
 // 405 plus `allow`, and the download never runs.
@@ -7970,40 +7987,25 @@ const posted = await callRoute(postRoute, {
 	method: "POST",
 	url: "/team-link/export?session=session-fence&format=json",
 	headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" },
+	peer: ADMITTED_PEER,
 });
 check("U6: a non-GET method is refused with 405 (and `allow: GET`) instead of being served like a download — and nothing was read",
 	posted.statusCode === 405 && posted.headers?.allow === "GET" && postEnv.query.readSessionCalls.length === 0);
 
-// U2 — mount-time gating: webServer in, connection out ⇒ NO route at all, with
-// exactly one line naming why (§4.1 ①, §5 B1/B2).
-const noConnEnv = setup({ sessions: [], omitConnection: true });
-const noConnWarns = noConnEnv.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
-check("U2: with a webServer but NO connection the route is NOT registered — there is no unguarded route to find — and exactly one line says which service is missing",
-	noConnEnv.routes.length === 0 && noConnWarns.length === 1 && noConnWarns[0].includes("(no connection service)"));
-check("U2: ... the export tool keeps working regardless (§4.1: 只降级该面子面)",
-	noConnEnv.tool("team_link_export") !== undefined);
-const noRejectionEnv = setup({ sessions: [], connectionWithoutRejection: true });
-const noRejectionWarns = noRejectionEnv.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
-check("U2 对照: a connection WITHOUT `requestRejection` is the second reason code — still no route, one line naming the missing fence itself",
-	noRejectionEnv.routes.length === 0 && noRejectionWarns.length === 1 && noRejectionWarns[0].includes("(connection without requestRejection())"));
+// U3/U4 — 服务还没激活时仍然挂不上（与准入无关的那半条既有契约）：一行 warn、零路由。
+// 0.6.2 起只等 `webServer` 一个服务，所以 `lateConnection` 不再影响任何判断。
+const lateOnlyWsEnv = setup({ sessions: [], lateWebServer: true });
+const lateOnlyWsWarns = () => lateOnlyWsEnv.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
+check("U3: webServer 还没激活时零路由，窗口期仍只留一行 warn（既有的 late-attach 红线）",
+	lateOnlyWsEnv.routes.length === 0 && lateOnlyWsWarns().length === 1);
+await lateOnlyWsEnv.provideWebServer();
+check("U4: webServer 一到位路由就挂上（0.6.2 起不再等第二个服务），且窗口期仍然只有那一行 warn",
+	lateOnlyWsEnv.routes.some((route) => route.path === "/team-link/export") && lateOnlyWsWarns().length === 1);
 
-// U3 — neither service ever arrives: the pre-existing degradation red line
-// (no route, one warn) still holds through the new two-service gate.
-const lateBothEnv = setup({ sessions: [], lateWebServer: true, lateConnection: true });
-const lateBothWarns = () => lateBothEnv.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
-check("U3: with NEITHER service active nothing is mounted and the one line for the window still stands (the pre-existing late-attach red line)",
-	lateBothEnv.routes.length === 0 && lateBothWarns().length === 1);
-await lateBothEnv.provideWebServer();
-check("U4 前置: webServer alone is still not enough — the route waits for the fence instead of mounting unguarded",
-	lateBothEnv.routes.length === 0 && lateBothWarns().length === 1);
-await lateBothEnv.provideConnection();
-check("U4: once BOTH services are up the route mounts (the late-attach pattern now waits for the pair, and the window still left exactly one line)",
-	lateBothEnv.routes.some((route) => route.path === "/team-link/export") && lateBothWarns().length === 1);
-
-// §4.1 红线 B1: the fence rides the OPTIONAL service seam like `webServer` does —
-// putting it in the module-level array would gate the whole plugin on it.
+// §4.1 红线 B1: 读路由依赖的服务都走可选面（`webServer` 经 `ctx.get` / `ctx.inject`），
+// 放进模块级数组会把整个插件绑在它上面。
 const stage1Module = await import("./lib/index.js");
-check("§4.1 红线 B1: `connection` is NOT in the module-level inject array — the fence is an optional service, so a host without it loses the route and nothing else",
+check("§4.1 红线 B1: `connection` 仍然**不在**模块级 inject 数组里（0.6.2 起它连读路由的前置条件都不是了）—— 可选服务缺席只丢这一面子面",
 	sameJson(stage1Module.inject, ["sessionReferenceResolver", "tools", "sessionQuery", "agents"]));
 
 // ===========================================================================
@@ -8450,6 +8452,11 @@ const MD_MEMBERS = [
 	{ id: MD_LEAD, name: "lead", role: "lead", status: "running", diagnostics: [] },
 	{ id: "session-md-coder", name: "coder", role: "teammate", status: "inactive", model: "m", diagnostics: [] },
 ];
+/** 0.6.2：成员名册改由宿主 `subagentCatalog` 投影给出（行形状 `{ id, activity, mode, label? }`）。
+ * 从 MD_MEMBERS 派生，保证「成员事实源」仍然只有一份（改上面那张表 = 改这里）。 */
+const MD_CATALOG_ROWS = MD_MEMBERS
+	.filter((member) => member.role !== "lead")
+	.map((member) => ({ id: member.id, activity: member.status, mode: "continuable", label: member.name }));
 /** §4.3 的结论句（与插件里的常量逐字相同的那半句；断言按它切出矩阵区域）。 */
 const MD_CONCLUSION = "结论：agent-team 档应叫「单会话兜底档」";
 /** D7① 逐行锁：能力矩阵的**八行原文**（事实源 = 父档 §2.3 的表；D4 起第 7 行是**已核**口径
@@ -8466,19 +8473,27 @@ const MD_MATRIX_ROWS = [
 	"| 会话深链 / 导出 | ✅ | ✅ 与形态无关 |",
 ];
 
-/** 宿主 `agentTeams` 替身：**只给两个读方法**，其余方法调用即抛错并记账 ——
- * 「只读宿主」（红线 1）因此由**行为**钉住，而不是靠注释。形状按实测的宿主读面
- * （`tryMembership(agent)` / `listMembers(agent)`，两者都以**活动代理本人**为凭据）。 */
-function makeAgentTeams({ members = MD_MEMBERS, isMember = true, listThrows = false } = {}) {
-	const calls = { tryMembership: 0, listMembers: 0, writes: [] };
+/** 宿主 `agentTeams` 替身（**0.6.2 形状**）：只给 `isEnabled(caller)` 这一个读方法，其余
+ * 方法（含写方法 `setEnabled`）一被调用就抛错并记账 —— 「只读宿主」（红线 1）因此由**行为**
+ * 钉住，而不是靠注释。
+ *
+ * 形状按 DSH **0.2.2-rc.5** 实读：`tryMembership` / `listMembers` 已被宿主删除（rc.1 的源码里
+ * 还有 31 处命中，rc.5 为 0），成员名册改由 `subagentCatalog` 投影给出 —— 夹具通过
+ * `setup({ projectionsReadings: { subagentCatalog: [...] } })` 提供那些行。
+ *
+ * 两条**不同**的失败形状各由一条断言钉住（D2②）：`isMember:false` ⇒ `isEnabled` 返回 false
+ * （调用方所在的会话树没开团队）；`readThrows:true` ⇒ `isEnabled` 自己抛错（**读取抛错**档）。
+ */
+function makeAgentTeams({ isMember = true, readThrows = false } = {}) {
+	const calls = { isEnabled: 0, writes: [] };
 	const service = {
-		tryMembership(agent) { calls.tryMembership += 1; return isMember ? { root: agent, id: "team-md", role: "lead", name: "lead" } : undefined; },
-		// 两条**不同**的失败形状各由一条断言钉住（D2②）：`isMember:false` ⇒ tryMembership 返回
-		// undefined（调用方不在宿主团队里，读面根本走不到 listMembers）；`listThrows:true` ⇒ 读面两个
-		// 方法都在、凭据也认，但 listMembers 自己抛错（**读取抛错**档）。
-		listMembers(agent) { calls.listMembers += 1; if (listThrows) throw new Error("宿主 listMembers 读取抛错"); if (!isMember) throw new Error("not a team member"); return members; },
+		isEnabled(agent) {
+			calls.isEnabled += 1;
+			if (readThrows) throw new Error("宿主 isEnabled 读取抛错");
+			return isMember;
+		},
 	};
-	for (const name of ["spawnTeammate", "sendMessage", "createTask", "getTask", "listTasks", "updateTask", "waitForChange", "interrupt"]) {
+	for (const name of ["setEnabled", "spawnTeammate", "sendMessage", "createTask", "getTask", "listTasks", "updateTask", "waitForChange", "interrupt"]) {
 		service[name] = () => { calls.writes.push(name); throw new Error(`宿主写调用 ${name} 被禁止（红线 1：只读宿主）`); };
 	}
 	return { service, calls };
@@ -8507,6 +8522,7 @@ const mdEnv = teamEnv({
 	sessions: [{ header: { id: MD_LEAD, createdAt: 1000, cwd: MD_WS }, live: true, persisted: true }],
 	extraAgents: [{ id: MD_LEAD, status: "running" }],
 	selfCwd: MD_WS,
+	projectionsReadings: { subagentCatalog: MD_CATALOG_ROWS },
 });
 mdEnv.ctx.provide("agentTeams", mdAgentTeams.service);
 const mdRawBefore = JSON.stringify(mdEnv.ns.data.teams);
@@ -8530,7 +8546,7 @@ check("B/U1 纯函数: normalizeTeams 自己就完成降级——闭集外 ⇒ s
 check("B/U11 形态 + Lead: agent-team 行显示它的 Lead 指针；Lead 为空时如实标「未知」**不编造**",
 	mdGet.includes("- host-team：形态=agent-team · Lead=" + MD_LEAD) && mdGet.includes("- nolead-team：形态=agent-team · Lead 未知"));
 check("B/U11 名册可读（文案一）: 宿主 agentTeams 投影在场时如实标来源，并逐行给出成员（Lead / teammate + 状态）——且投影是**读时现算**（settings 里零成员字段）",
-	mdGet.includes("来源：宿主 agentTeams 投影（本部署可读）") && mdGet.includes("- lead（Lead，running）") && mdGet.includes("- coder（teammate，inactive") && mdAgentTeams.calls.listMembers >= 1 && JSON.stringify(mdEnv.ns.data.teams).includes("session-md-coder") === false);
+	mdGet.includes("来源：宿主 agentTeams 投影（本部署可读）") && mdGet.includes("- lead（Lead，running）") && mdGet.includes("- coder（teammate，inactive") && mdAgentTeams.calls.isEnabled >= 1 && JSON.stringify(mdEnv.ns.data.teams).includes("session-md-coder") === false);
 // D7①: 这条锁原先只钉「4 个 ❌ ＋ 3 个 ⚠️ ＋ 其中两行原文」，其余六行的**文本漂移不会红**
 // —— 一条真盲区。现在逐行锁八行原文（含表头恰 9 行、行数不多不少），任何一行的字面改动都红。
 check("B/U11 完整能力矩阵（D7① 逐行锁八行原文）: 矩阵区恰 9 行（表头 ＋ 八行），八行逐字与父档 §2.3 相同、顺序一致、一行不多一行不少（含第 7 行的**已核**口径），四件 ❌ / 三件 ⚠️ / 一件与形态无关，并给出「单会话兜底档」那句结论",
@@ -8550,7 +8566,7 @@ check("B/U11 名册不可读（文案二）: 宿主没有该投影时如实标�
 check("B/U11 聚合与点名: 省略 team 时形态段覆盖**每一个**团队（一行一个），点名 team 时给同一套形态段与结论",
 	["legacy-team", "bad-mode-team", "host-team", "nolead-team"].every((name) => mdGet.includes("- " + name + "：形态=")) && mdDetail.includes(MD_CONCLUSION) && mdDetail.includes("- host-team：形态=agent-team · Lead=" + MD_LEAD));
 check("B/U11 只读宿主: 形态段对宿主**零写调用**（替身里每个写方法一被调用就抛错并记账），同时投影确实被读了（否则这条只是「什么都没发生」）",
-	mdAgentTeams.calls.writes.length === 0 && mdAgentTeams.calls.tryMembership >= 1 && mdAgentTeams.calls.listMembers >= 1);
+	mdAgentTeams.calls.writes.length === 0 && mdAgentTeams.calls.isEnabled >= 1);
 check("B/U11 零回归锁: 读面既有内容一字未少（注册表头行 / 角色现任行 / 详情块 / 黑板根 / 读数戳）——本批只**追加**形态段",
 	mdDetail.includes("团队注册表（共 4 个团队）") && mdDetail.includes("角色 coordinator：现任 session-self") && mdDetail.includes("团队 host-team 详情：") && mdDetail.includes("黑板目录：") && /（读数 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}，>2min 作废）/u.test(mdDetail));
 
@@ -8769,11 +8785,11 @@ check("B/U8 不悄悄降级: 拒绝文案点名缺的是宿主 Agent Teams 能�
 		&& smNoHost.senderCalls.injected.length === 0 && smNoHost.senderCalls.steered.length === 0 && smNoHost.senderCalls.followedup.length === 0
 		&& smNoHost.creates.length === 0 && smNoHost.uq.requests.length === 0 && smNoHost.ns.data.teams[0].mode === undefined);
 
-// --- U9: 只读宿主（set-mode 全流程对宿主零写调用）-----------------------------
+// --- U9: 只读宿主（set-mode 全流程对宿主零写调用；0.6.2 起读面只剩 isEnabled）------
 check("B/U9 只读宿主（成功路径）: 整条切档路径对宿主**零写调用**（替身里每个写方法一被调用就抛错并记账），只碰了投影的两个**读**面",
-	smOk.agentTeams.calls.writes.length === 0 && smOk.agentTeams.calls.tryMembership >= 1 && smOk.agentTeams.calls.listMembers >= 1);
+	smOk.agentTeams.calls.writes.length === 0 && smOk.agentTeams.calls.isEnabled >= 1);
 check("B/U9 只读宿主（拒绝路径）: 被 writer gate 拒绝的那次同样零写调用（门在探测与弹框之前就拦下了）",
-	smForeign.agentTeams.calls.writes.length === 0 && smForeign.agentTeams.calls.listMembers === 0 && smForeign.agentTeams.calls.tryMembership === 0
+	smForeign.agentTeams.calls.writes.length === 0 && smForeign.agentTeams.calls.isEnabled === 0
 		&& smVacant.agentTeams.calls.writes.length === 0);
 
 // --- U13: 状态卡显示形态段 ----------------------------------------------------
@@ -8865,24 +8881,24 @@ const mdProbeEnv = (agentTeams, askScript = []) => {
 	built.ctx.provide("agentTeams", agentTeams.service);
 	return built;
 };
-// 分支①「调用方非成员」：服务在、凭据不认（tryMembership 返回 undefined ⇒ 根本走不到 listMembers）。
+// 分支①「调用方非成员」：服务在、isEnabled 答 false（0.6.2 起的凭据面；旧版是 tryMembership 返回 undefined）。
 // 这一支此前**零断言**，而它正是真机最可能走到的那一支。
 const mdNonMember = makeAgentTeams({ isMember: false });
 const mdNonMemberEnv = mdProbeEnv(mdNonMember);
 const mdNonMemberOut = await rosterCall(mdNonMemberEnv, { action: "get" }, execFor(mdNonMemberEnv.senderAgent));
 check("D2 分支①「调用方非成员」: 首行是**中性**的「成员名册不可读」，不再谎称「本部署未提供该投影」（首行与原因行不许自相矛盾）；紧随的原因行点名调用方不在宿主团队里，形态 + Lead + 能力矩阵照旧",
 	mdNonMemberOut.includes("成员名册不可读") && mdNonMemberOut.includes("本部署未提供该投影") === false
-		&& mdNonMemberOut.includes("（不可读原因：") && mdNonMemberOut.includes("不是宿主团队的成员")
-		&& mdNonMember.calls.listMembers === 0
+		&& mdNonMemberOut.includes("（不可读原因：") && mdNonMemberOut.includes("没有开启智能体团队")
+		&& mdNonMember.calls.isEnabled === 1
 		&& mdNonMemberOut.includes("- host-team：形态=agent-team · Lead=" + MD_LEAD) && mdNonMemberOut.includes("| 能力 | 多会话档 | agent-team 档 |"));
-// 分支②「读取抛错」：两个读方法都在、凭据也认，但 listMembers 自己抛错。此前同样**零断言**。
-const mdThrow = makeAgentTeams({ listThrows: true });
+// 分支②「读取抛错」：服务在、isEnabled 在场，但 isEnabled 自己抛错。此前同样**零断言**。
+const mdThrow = makeAgentTeams({ readThrows: true });
 const mdThrowEnv = mdProbeEnv(mdThrow);
 const mdThrowOut = await rosterCall(mdThrowEnv, { action: "get" }, execFor(mdThrowEnv.senderAgent));
 check("D2 分支②「读取抛错」: 同样用中性首行 ＋ 原因行（原因里带宿主抛出的错），形态 + Lead + 能力矩阵照给 —— 读路径如实降级，不是拒绝",
 	mdThrowOut.includes("成员名册不可读") && mdThrowOut.includes("本部署未提供该投影") === false
 		&& mdThrowOut.includes("（不可读原因：") && mdThrowOut.includes("宿主 agentTeams 投影读取失败")
-		&& mdThrow.calls.listMembers === 1 && mdThrowOut.includes("| 能力 | 多会话档 | agent-team 档 |"));
+		&& mdThrow.calls.isEnabled === 1 && mdThrowOut.includes("| 能力 | 多会话档 | agent-team 档 |"));
 check("D2 首行按分支准确化（反向锁）: 只有**服务缺席**那一支才说「本部署未提供该投影」，且原因行点名是服务缺席（两行互相印证：不再无条件先打那一句）。**收尾修复轮 R1 同批改写**：原因行的措辞随 `probeAgentTeams` 一起软化（旧文案「宿主没有提供 agentTeams 服务（本次运行的 profile 没有装载…）」把服务缺席断言成 profile 没装载），本锁改为咬新措辞",
 	mdNoHostGet.includes("成员名册不可读（本部署未提供该投影）—— 仍可读 Lead 与形态") && mdNoHostGet.includes("（不可读原因：服务 agentTeams 当前不可见")
 		&& mdNoHostGet.includes("也可能尚未激活完成") && mdNoHostGet.includes("（不可读原因："));
@@ -8995,8 +9011,8 @@ const r2Ws = path.join(MD_TMP, "r2-ws");
 const r2Probe = makeAgentTeams();
 const r2Env = modeSetEnv({ askScript: ["切换"], workspace: r2Ws, agentTeams: r2Probe });
 const r2Out = await rosterCall(r2Env, { action: "set-mode", team: SM_TEAM, mode: "agent-team" }, execFor(r2Env.senderAgent));
-check("R2 同一判据只取一次: 切到 agent-team 的整条路径上宿主投影只被**探测一次**（tryMembership / listMembers 各恰 1 次）—— 可用性门的结果直接复用为确认框正文的投影，不再对同一判据探两次",
-	r2Out.includes("已切换形态") && r2Probe.calls.tryMembership === 1 && r2Probe.calls.listMembers === 1
+check("R2 同一判据只取一次: 切到 agent-team 的整条路径上宿主投影只被**探测一次**（isEnabled 恰 1 次）—— 可用性门的结果直接复用为确认框正文的投影，不再对同一判据探两次",
+	r2Out.includes("已切换形态") && r2Probe.calls.isEnabled === 1
 		&& r2Env.uq.requests.length === 1);
 const r2BackWs = path.join(MD_TMP, "r2-back-ws");
 const r2BackProbe = makeAgentTeams();
@@ -9007,7 +9023,7 @@ check("R2 ★ 负相（复用不改切回方向的语义；两种实现上都绿
 		const ask = r2BackEnv.uq.requests[0];
 		if (ask === undefined) return false;
 		return dialogTextOf(ask.questions).includes("当前 teammate（若可读）：lead（Lead，running）");
-	})() && r2BackProbe.calls.tryMembership === 1 && r2BackOut.includes("已切换形态：团队 " + SM_TEAM + " —— agent-team → sessions"));
+	})() && r2BackProbe.calls.isEnabled === 1 && r2BackOut.includes("已切换形态：团队 " + SM_TEAM + " —— agent-team → sessions"));
 
 // --- R3: TOCTOU 复检后镜像与形态史**同源**（曾在确认框期间改 workspace 时分家）------
 // 用户在确认框打开期间经设置 UI 改 workspace（设置 UI 是超级写者）：镜像用复检后的行，
@@ -9666,7 +9682,9 @@ const pnRouteOf = (env) => env.routes.find((route) => route.path === "/team-link
 async function pnCallOn(env, query = "", options = {}) {
 	const route = pnRouteOf(env);
 	if (route === undefined) return { missing: true, status: 0, headers: {}, json: null, body: "" };
-	const res = await callRoute(route, { method: options.method ?? "GET", url: "/team-link/panel" + query, headers: options.headers ?? {} });
+	// 0.6.2：面板路由与导出路由同一条准入契约。默认按「浏览器带着有效 cookie」的
+	// 已准入形态调用（`peer: ADMITTED_PEER`）；要测拒绝面就显式传 `peer: undefined`。
+	const res = await callRoute(route, { method: options.method ?? "GET", url: "/team-link/panel" + query, headers: options.headers ?? {}, peer: "peer" in options ? options.peer : ADMITTED_PEER });
 	let json = null;
 	try { json = JSON.parse(res.body); } catch { json = null; }
 	return { missing: false, status: res.statusCode, headers: res.headers ?? {}, json, body: res.body };
@@ -9680,37 +9698,28 @@ const pnRowsOf = (call) => (pnSeg(call === null || call === undefined ? null : c
 check("W1 前置: 夹具真的折叠过（文件后端的团队已并入设置命名空间）—— 否则后面读到的是一份空状态", pnChain === 1 && (pnNs(pnEnv).data.teams ?? []).map((team) => team.name).join(",") === PN_TEAM);
 
 // --- W1：同一道栅栏（挂载期成对门 + 请求期逐例同判 + 非 GET 405 + 拒时零读）------
-const pnFenceEnv = pnSetup({ sessions: [{ header: { id: "session-fence", createdAt: 1, cwd: PN_WS }, live: true, persisted: true }], eventsBySession: { "session-fence": pnRecentEvents("session-fence") }, connectionStub: makeFencedConnection() });
+const pnFenceEnv = pnSetup({ sessions: [{ header: { id: "session-fence", createdAt: 1, cwd: PN_WS }, live: true, persisted: true }], eventsBySession: { "session-fence": pnRecentEvents("session-fence") } });
 const pnFencePanelRoute = pnRouteOf(pnFenceEnv);
 const pnFenceExportRoute = pnFenceEnv.routes.find((route) => route.path === "/team-link/export");
-const pnFenceCases = [
-	{ label: "无 token（未登录浏览器）", headers: { host: "127.0.0.1:3080" }, expect: 401, word: "unauthorized" },
-	{ label: "Host 不符（DNS rebinding）", headers: { host: "evil.example:3080", cookie: "dsh_session=ok" }, expect: 403, word: "forbidden" },
-	{ label: "跨站 Origin", headers: { host: "127.0.0.1:3080", origin: "http://evil.example", cookie: "dsh_session=ok" }, expect: 403, word: "forbidden" },
-];
 /** Y7 安全调用：路由缺席（实现之前）时给一个「什么都没发生」的读数，而不是把整轮掀翻。 */
 const pnCallRouteSafe = async (route, options) => (route === undefined || route === null ? { statusCode: 0, body: "", headers: {} } : await callRoute(route, options));
 const pnFenceMark = pnFenceEnv.query.surfaceReads.length;
-const pnFenceRows = [];
-for (const fenceCase of pnFenceCases) {
-	const panelRes = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: fenceCase.headers });
-	const exportRes = await pnCallRouteSafe(pnFenceExportRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=md", headers: fenceCase.headers });
-	pnFenceRows.push({ label: fenceCase.label, expect: fenceCase.expect, word: fenceCase.word, panel: panelRes.statusCode, export: exportRes.statusCode, panelBody: panelRes.body });
-}
-check("W1: 面板路由与导出路由在**同一道栅栏**下逐例同判（同一请求、同一裁决，面板的拒绝正文用平台那三个词）",
-	pnFenceRows.length === 3 && pnFenceRows.every((row) => row.panel === row.expect && row.export === row.expect && row.panelBody === row.word));
-check("W1: 被栅栏拒的面板请求**零数据外泄**（连一次 surface 读都没发生；导出路由那条缝的既有判据是 readSession 为零）—— 且那三条拒绝真的来自这条路由（路由缺席时不算通过）",
-	pnFenceEnv.query.surfaceReads.length === pnFenceMark && pnFenceRows.every((row) => row.panel !== 0));
-const pnFenceAllowed = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080", origin: "http://127.0.0.1:3080", cookie: "dsh_session=ok" } });
-check("W1 对照（★ 负相：不冒充）: 同一台栅栏、同一条路由，同源已登录时**照常服务** —— 上面三条拒绝因此不是「什么都拒」的空断言",
+const pnNoPeerPanel = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080" }, peer: undefined });
+const pnNoPeerExport = await pnCallRouteSafe(pnFenceExportRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=md", headers: { host: "127.0.0.1:3080" }, peer: undefined });
+check("W1: 面板路由与导出路由在**同一道准入**下逐例同判 —— 没有 peer 时两条都 503 `unavailable`（平台准入发生在路由之前，handler 只守自己那一半）",
+	pnNoPeerPanel.statusCode === 503 && pnNoPeerExport.statusCode === 503 && pnNoPeerPanel.body === "unavailable");
+check("W1: 未被准入的面板请求**零数据外泄**（连一次 surface 读都没发生；导出路由那条缝的既有判据是 readSession 为零）—— 且那两条 503 真的来自这两条路由（路由缺席时读数是 0，不算通过）",
+	pnFenceEnv.query.surfaceReads.length === pnFenceMark && pnNoPeerPanel.statusCode !== 0 && pnNoPeerExport.statusCode !== 0);
+const pnFenceAllowed = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080", origin: "http://127.0.0.1:3080", cookie: "dsh_session=ok" }, peer: ADMITTED_PEER });
+check("W1 对照（★ 负相：不冒充）: 同一条路由、平台交来 peer 时**照常服务** —— 上面那两条 503 因此不是「什么都拒」的空断言",
 	pnFenceAllowed.statusCode === 200 && pnFenceAllowed.body.includes("placementLine"));
 const pnPostPanel = await pnCallOn(pnEnv, "?session=session-self", { method: "POST", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } });
-check("W1: 同源已登录的非 GET 请求照旧 405 + allow: GET（面板与导出同形，且发生在任何读之前）",
+check("W1: 已准入的非 GET 请求照旧 405 + allow: GET（面板与导出同形，且发生在任何读之前）",
 	pnPostPanel.status === 405 && String(pnPostPanel.headers.allow) === "GET");
 const pnNoConnEnv = pnSetup({ omitConnection: true });
 const pnNoRejEnv = pnSetup({ connectionWithoutRejection: true });
-check("W1: 挂载期成对门也覆盖面板路由 —— 栅栏缺席 / 没有 requestRejection 时**一条路由都不存在**（不是「挂上了再在请求期补门」）；而两个服务都在时它确实在（所以这句不是「反正都没挂」）",
-	pnRouteOf(pnEnv) !== undefined && pnNoConnEnv.routes.length === 0 && pnNoRejEnv.routes.length === 0);
+check("W1（★ 适配回归锁）: 面板路由也不再把 connection 当挂载前置条件 —— 该服务缺席 / 没有 requestRejection 时两条路由**照样在**（0.6.1 在 DSH 0.2.2-rc.5 上正是这里零路由）",
+	pnRouteOf(pnEnv) !== undefined && pnNoConnEnv.routes.length === 2 && pnNoRejEnv.routes.length === 2);
 
 // --- W2：落点行与宿主**同源**（同一函数，不是各写一份字符串） -------------------
 const pnPlacement = pnCall.json === null || pnCall.json === undefined ? "" : String(pnCall.json.placementLine ?? "");
@@ -9780,9 +9789,13 @@ const pnModeSeedDoc = policyDoc({
 	teams: [pnTeamRow, { ...pnTeamRow, name: PN_MODE_TEAM, mode: "agent-team", leadSessionId: PN_LEAD }],
 	pairs: pnSeedDoc.policy.pairs,
 });
-/** 宿主投影替身：**只给两个读方法**（写方法一被调用就抛错并记账 —— 红线「只读宿主」）。 */
-const pnModeTeams = makeAgentTeams({ members: [{ id: PN_LEAD, name: "lead", role: "lead", status: "running" }, { id: PN_CODER, name: "coder", role: "teammate", status: "inactive", model: "m" }] });
-const pnModeEnv = pnSetup({ policySeed: pnModeSeedDoc });
+/** 宿主投影替身（0.6.2 形状）：**只给 `isEnabled`**（写方法一被调用就抛错并记账 —— 红线「只读宿主」）。
+ * 成员行来自 `subagentCatalog` 投影，由 pnModeEnv 的 fixtures 提供。 */
+const pnModeTeams = makeAgentTeams();
+const pnModeEnv = pnSetup({
+	policySeed: pnModeSeedDoc,
+	projectionsReadings: { subagentCatalog: [{ id: PN_CODER, activity: "inactive", mode: "continuable", label: "coder" }] },
+});
 await waitForChain(pnModeEnv, 1);
 pnModeEnv.ctx.provide("agentTeams", pnModeTeams.service);
 const pnModeCall = await pnCallOn(pnModeEnv, "?session=session-self");
@@ -9799,7 +9812,7 @@ check("W4: 三态徽标 —— Lead（settings 的 Lead 指针）/ 成员（宿�
 check("W4: 段顶一句**档位结论**，措辞**复用** team-mode §4.3 的「单会话兜底档」（同一个常量 TEAM_MODE_CONCLUSION，不是第二份文案）",
 	typeof pnSeg(pnModeCall.json, "form")?.conclusion === "string" && pnSeg(pnModeCall.json, "form").conclusion.includes("单会话兜底档") && pnSeg(pnModeCall.json, "form").conclusion.includes(PN_MODE_TEAM) && pnSeg(pnModeCall.json, "form").lines[0] === pnSeg(pnModeCall.json, "form").conclusion);
 check("W4: 只读宿主 —— 形态段对宿主**零写调用**，同时投影确实被读了（否则这条只是「什么都没发生」）",
-	pnModeTeams.calls.writes.length === 0 && pnModeTeams.calls.tryMembership >= 1 && pnModeTeams.calls.listMembers >= 1);
+	pnModeTeams.calls.writes.length === 0 && pnModeTeams.calls.isEnabled >= 1);
 check("W4 反例（投影读不到**不冒充**）: 宿主投影缺席时，非 Lead 的会话**不**被写成「多会话」，而是如实说「档位未判定 ＋ 原因」；Lead 那一格仍由 settings 的指针给（不因投影缺席而少一格）",
 	pnBadgeText(pnNoHostCall, PN_PEERS[0]).includes("未判定") && pnBadgeText(pnNoHostCall, PN_PEERS[0]).includes("agentTeams") && pnBadgeText(pnNoHostCall, PN_PEERS[0]) !== "多会话" && pnBadgeText(pnNoHostCall, PN_LEAD) === "agent-team·Lead");
 check("W4 对照（★ 负相：不冒充）: 同一台宿主、投影可读时同一格是「多会话」—— 上面那句拒的是缺投影，不是「这一格本来就不给」",
@@ -15407,6 +15420,10 @@ const RR_THIS_ROUND_PREFIXES = ["批 R · Rr1", "批 R · Rr2", "批 R · Rr4", 
 const RR_BASELINE_1697 = 1697;
 /** 批 34 / FR-7（**不是批 R**，commit 1a61668）落进本套件的 15 条 `A-7` 判据。 */
 const RR_FR7_15 = 15;
+/** 0.6.2（DSH 0.2.2-rc.5 适配）的净变化：旧栅栏 13 条 → 新准入 11 条。
+ * 去掉的 3 条是「重放平台自己的 Host/Origin/401 规则」（准入已移到平台层，handler 看不到那些
+ * 分支），新增的 1 条是「有 peer ⇒ 照常服务」的负相对照。净 **−2**。 */
+const RR_DELTA_062 = -2;
 const rrThisRound = (label) => RR_THIS_ROUND_PREFIXES.some((prefix) => label.startsWith(prefix));
 const rrBeforeThisRound = assertionRecords.filter((record) => !rrThisRound(record.label));
 const rrExistingRed = rrBeforeThisRound.filter((record) => !record.ok).map((record) => record.label);
@@ -15415,13 +15432,13 @@ const rrNonRrRed = rrNonRr.filter((record) => !record.ok).map((record) => record
 const rrA7 = rrNonRr.filter((record) => record.label.startsWith("A-7 "));
 const rrRrCount = assertionRecords.filter((record) => record.label.startsWith("批 R · Rr")).length;
 check(`批 R · Rr8 行为零变更（红相＝本轮改到任何既有判据的文本/期望值，或搬运动到逻辑 ⇒ 既有判据红；或判据条数变了 ⇒ 条数那一半红）: 本轮**之前**已有的断言现读 **${rrBeforeThisRound.length}** 条、**全部绿**（红项 ${show(rrExistingRed)}）；其中**非 Rr** 既有判据 **${rrNonRr.length}** 条 = **${RR_BASELINE_1697}**（拆分前的宿主套件基线）＋ **${RR_FR7_15}**（批 34 / FR-7 的 \`A-7\` 判据，**非批 R**；现读 ${rrA7.length} 条），非 Rr 红项 ${show(rrNonRrRed)}；批 R 自己的 \`Rr*\` 判据现读 **${rrRrCount}**（本单之前 10 条 ＋ 本单新增 4 条；本行即第 **${rrRrCount + 1}** 条）；本行求值时 \`assertions\` = **${assertions}**（＋本行 ⇒ **${assertions + 1}**）。★ 判定面**只**是「行为零变更」：既有断言全绿 ＋ 条数对齐；\`client-half\` 的 310 条由它自己的运行自报（本套件不代跑）。★ 如实：Rr4 现读环 = ${show(rrLibCycles)}（\`fdfc832\` 之后 \`lib/shared.js\` 已无 \`from "./rotation.js"\`、\`lib/rotation.js\` 只剩单向 \`import … from "./shared.js"\` ⇒ 旧注释里那句「真环」作废；本条按 Rr4 的**实际读数**给出，不另立断言、也不掩盖它）`,
-	rrBeforeThisRound.length === RR_BASELINE_1697 + RR_FR7_15 + 10
+	rrBeforeThisRound.length === RR_BASELINE_1697 + RR_FR7_15 + 10 + RR_DELTA_062
 		&& rrExistingRed.length === 0
-		&& rrNonRr.length === RR_BASELINE_1697 + RR_FR7_15
+		&& rrNonRr.length === RR_BASELINE_1697 + RR_FR7_15 + RR_DELTA_062
 		&& rrA7.length === RR_FR7_15
 		&& rrNonRrRed.length === 0
 		&& rrRrCount === 14
-		&& assertions === 1726);
+		&& assertions === 1726 + RR_DELTA_062);
 
 
 
@@ -16167,9 +16184,9 @@ check("批 T · Tr6 对账：归档行数 ＋ 活文件保留行数 = 归档前�
 // --- Tr7：回归锁 —— 批 T 块之前的既有判据全绿（修复前绿，如实标负相） -----------------
 const t7Family = assertionRecords.filter((record) => !record.label.startsWith("批 T ·"));
 const t7Red = t7Family.filter((record) => !record.ok).map((record) => record.label);
-check("批 T · Tr7 既有 append / read / set-mode / block 判据族**全绿**（红相＝顺手改既有读写语义 ⇒ 本条红；**回归锁：修复前绿**，如实标注负相）: 批 T 块之前的 " + t7Family.length + " 条既有判据现读**全部绿**（红项 " + show(t7Red) + "）—— 归档是**新动词**，team_link_team_append / team_link_team_read / set-mode / block 的既有行为与判据族一条都没动；读数同时给出「本批之前的总数仍 = 1758」这一半"
+check("批 T · Tr7 既有 append / read / set-mode / block 判据族**全绿**（红相＝顺手改既有读写语义 ⇒ 本条红；**回归锁：修复前绿**，如实标注负相）: 批 T 块之前的 " + t7Family.length + " 条既有判据现读**全部绿**（红项 " + show(t7Red) + "）—— 归档是**新动词**，team_link_team_append / team_link_team_read / set-mode / block 的既有行为与判据族一条都没动；读数同时给出「本批之前的总数仍 = 1760（0.6.2 适配净 −2，见 RR_DELTA_062）」这一半"
 	+ (t7Red.length === 0 ? "" : "（实测：红项 " + show(t7Red) + "）"),
-	t7Family.length === 1762 && t7Red.length === 0);
+	t7Family.length === 1760 && t7Red.length === 0);
 
 // --- Tr8：边界（空档 / 单行 / 恰好 500）＋ 无确认服务即零写入 ＋ keepTail 参数校验 -----
 const t8 = tNewEnv("t8-ws", []);
@@ -16547,12 +16564,13 @@ async function xRotateWorker(env) {
 const xPairsOf = (env) => (env.ns.data.pairs ?? []).map((pair) => [pair.a, pair.b].sort().join("+")).sort();
 const xPairRows = (env) => (env.ns.data.pairs ?? []);
 
-// --- X5（先跑：它读的是**本块之前**那 1801 条的全绿与总数） ----------------------
+// --- X5（先跑：它读的是**本块之前**那 1799 条的全绿与总数） ----------------------
 // 为什么放在本块最前：`assertions` 在 `check()` 的实参求值那一刻仍是「本块之前」的累计数，
-// 于是「既有 1801 条全绿、一条不差」这句话可以被机器核对（而不是靠记性）。
-check("批 X · X5 既有判据全绿（as-of 批 W cc166e7；红相＝任何既有判据红、或既有条数漂移 ⇒ 本条红）: 本块之前的既有断言总数恰为 1801，且此刻 0 条失败（既有判据的文本/期望值本批一字未改）"
-	+ (failures === 0 && assertions === 1801 ? "" : "（实测：assertions=" + assertions + " failed=" + failures + "）"),
-	failures === 0 && assertions === 1801);
+// 于是「既有 1799 条全绿、一条不差」这句话可以被机器核对（而不是靠记性）。
+// 0.6.2（DSH 0.2.2-rc.5 适配）把这条基线从 1801 改成 1799 —— 净 −2，见 RR_DELTA_062。
+check("批 X · X5 既有判据全绿（as-of 批 W cc166e7；红相＝任何既有判据红、或既有条数漂移 ⇒ 本条红）: 本块之前的既有断言总数恰为 1799，且此刻 0 条失败（既有判据的文本/期望值本批一字未改）"
+	+ (failures === 0 && assertions === 1799 ? "" : "（实测：assertions=" + assertions + " failed=" + failures + "）"),
+	failures === 0 && assertions === 1799);
 
 // --- X1：两个 claim 交错（A 的框开着时执行 B 的完整 claim，再回答 A） --------------
 let x1B = null;

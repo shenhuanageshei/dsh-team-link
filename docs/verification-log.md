@@ -5391,3 +5391,52 @@ assertion total: 1803 (failed: 0)
 
 **边界**：批 AA 的「ensure 实时校正」被移除后，同类陈旧 targets 只能由下一次换届落定或续期窗口纠正（无独立工具入口）——已写进设计档与 CHANGELOG 的残余声明。
 
+---
+
+## 2026-11-19 DSH 0.2.2-rc.5 适配复核（0.6.2）：两条读路由丢失 ＋ agentTeams 读面换代
+
+**触发**：用户报告「源码已更新到最新，本机跑的 dsh 也是最新版」，要求复核本插件是否需要升级适配。
+
+**环境读数（本次实跑 / 静态）**：
+
+- 源码仓 `D:\workspace\deepseek-harness`：`git log -1` = `2e39e70496`；根包 `@deepseek-ai/dsh-root` 版本 **0.2.2-rc.5**；标签链末位 `dsh-v0.2.2-rc.5`。
+- 本机运行宿主：`contractWatch` → `platformVersion = 0.2.2-rc.5`（`versionSource = plugin-manager`，evidence `pluginManager.listBundles() → @deepseek-ai/dsh-base@0.2.2-rc.5`）⇒ **源码与运行时同版**，不存在「源码比运行时新」的错位。
+- Node `v24.14.1`；GUI `http://127.0.0.1:56638`（用户当日重启后）。
+- 兼容性闸门：`semver.satisfies('0.2.2-rc.5', '^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1', { includePrerelease: true })` = **true** ⇒ 插件装得上；本会话工具面清点 **12** 个 `team_link_*` 工具在场；`team_link_status` 实调返回完整状态卡（首行仍是 `存储：文件 C:\Users\huangchaowen\.dsh\team-link\policy.json`，14 个团队）。
+
+### P1-① 两条 HTTP 读路由在 rc.5 上一条都没注册
+
+- **宿主证据**：`packages/` 全量检索 `requestRejection` → **0 命中**；`packages/extensions/tool-cordis/src/api-catalog.ts:811` 只剩 `admit(request: ConnectionTrustRequest): PeerAdmission`，同档 `:8862-8863` 给出 `PeerAdmission = { peer } | { rejection: 401|403|503 }`；`packages/host/webserver/src/index.ts:117-125` 的 `WebRoute` 新增 `auth?: WebAuthenticationRule`（注释写明 **Defaults to required**）与 `handler(req, res, peer?)`。
+- **升级指南**：`docs/upgrade-guide/v0.2.2-rc.2/connection-page-peer/guide.zh.md` 的「移除」清单逐字列出 `requestRejection`（连同 `BrowserAuth` / `authorizeIndex` / `authenticatedUrl` / `peer(id)` / `admitConnection`），替代面是 `admit`。
+- **插件证据（0.6.1）**：`lib/read-surface.js` 把「`connection.requestRejection` 在场」当作**挂载前置条件**（旧 `mount()` 的 `no-connection` / `no-rejection` 两个原因码），请求期再由 `exportGateRejection()` 依赖它 ⇒ 新宿主上 `mount()` 恒答 `no-rejection`，`GET /team-link/export` 与 `GET /team-link/panel` **都没有执行 `webServer.register()`**。
+- **用户可见后果**：页头导出按钮（`lib/client.js` 打开 `/team-link/export?session=…`）→ 404；团队面板（同一文件取 `/team-link/panel`）→ 渲染「⚠ 面板数据不可用：…」；**工具面不受影响**（上面的实调读数）。
+- **活性佐证**：不带凭据 `GET /team-link/panel` 与 `/api/sessions` 均返回 `401 unauthorized` ⇒ 平台准入已前移到路由匹配之前、并默认要求认证（所以「401」**不能**用来判断某条插件路由在不在，见残余声明）。
+
+### P1-② agentTeams 读面换代
+
+- **版本对照（同一命令、两个标签）**：`git grep -n -e tryMembership -e listMembers <tag> -- packages | Measure-Object` ⇒ `dsh-v0.2.2-rc.1` = **31** 行命中，`dsh-v0.2.2-rc.5` = **0**。
+- **新公开面**：`packages/team/agent-team/src/index.ts:94-159` 只剩 `isEnabled(caller)` / `setEnabled(root, enabled)` / `createTask` / `getTask` / `listTasks` / `updateTask`；`isEnabled` 内部经 `ctx.subagents.rootOf(caller)` 读根的 `agentTeam` 投影。
+- **名册新来源**：`agentTeam` 投影只带 `{ enabled, tasks, failure }`（`packages/team/agent-team/src/projection.ts:207-214`），成员行由 `subagentCatalog` 投影给出（`SubagentCatalogRow = { id, activity: 'running'|'inactive' } & KnownSubagentCatalogFields`，其中 `label?` / `mode`）。
+- **插件证据（0.6.1）**：`probeAgentTeams()` 要求 `tryMembership` / `listMembers` 两个方法 ⇒ 本宿主上 `cause:"shape"`、`readable:false`；读面如实降级（状态卡 ⑦ 段与面板徽标显示「档位未判定」），但 `team_link_roster action=set-mode` 的**能力门**在这台宿主上会拒绝 `→ agent-team`。
+
+### 改了什么（0.6.2）
+
+实现见 `lib/read-surface.js`（两条路由改 `auth: "required"` ＋ `admissionRejection(peer)`；`probeAgentTeams` 改 `isEnabled` ＋ `teamRosterOf` 读 `subagentCatalog`）与 `lib/index.js`（`__testing` 导出名 `exportGateRejection` → `admissionRejection`）；清单见 `package.json`（`engines.dsh: ">=0.2.0-rc.1"`）；叙述见 `CHANGELOG.md` 的 0.6.2 一节。
+
+### 读数（修复前必红 / 修复后全绿，本机实跑）
+
+- **红相（新判据 × 旧实现）**：`git stash push -- lib/read-surface.js lib/index.js` ⇒ `node host-half.test.mjs` → `assertion total: 1812 (failed: 43)`、**EXIT=1**；43 条里前 6 条是本次新增/改写的适配判据（`U1（纯函数）` · `U1（无 peer ⇒ 503）` · `U2（★ 适配回归锁）` · `U2 对照（★ 适配回归锁）` · `U2 契约（路由级准入）` · `U1 对照（请求期纵深）`），其余是 `B/U*` 形态族与 `W1/W4` 面板族因名册读不到而连带红。
+- **绿相（新判据 × 新实现）**：`git stash pop` ⇒ `assertion total: 1812 (failed: 0)`、**EXIT=0**；`node client-half.test.mjs` ⇒ `assertion total: 310 (failed: 0)`、**EXIT=0**。
+- **基线同步（都是**同一次**实测推出来的数，不抄记忆）**：Rr8 引入具名常量 `RR_DELTA_062 = -2`（旧栅栏 13 条 → 新准入 11 条：去 3 条「重放平台 Host/Origin/401 规则」、加 1 条「有 peer ⇒ 服务」的对照），并据此同步 `rrBeforeThisRound` / `rrNonRr` / `assertions` 三处；Tr7 由 **1762 → 1760**；X5 由 **1801 → 1799**；`docs/2026-10-15-store-compliance.md` §六的最大单档字节由 **262,118 → 262,115**（余量 26 → 29 字节，`lib/index.js` 改名净 −3 B），as-of 链补一段。
+
+### 边界与残余（如实）
+
+- **「401 不能证明路由在不在」**：平台准入发生在路由匹配之前，所以任何路径在未认证时都回 401。判断插件路由是否挂载，只能读插件自己的 reason code（`mount()` 的返回值）或跑套件 —— 本次复核因此没有把「401」当作路由存活的证据。
+- **客户端 bundle 未重建**：`lib/client.js` 仍是旧式 `<style data-plugin-css>` 自注入形态；按 `docs/upgrade-guide/v0.2.2-rc.2/client-module-metadata/guide.zh.md`，旧 bundle 仍可加载（新 renderer 依 `meta` 安装样式、且不再删除这类 style 元素），本轮只记录、不重建。
+- **`sessionProjections.stateOf(session, key)` 仍是弃用面**（宿主 `packages/session/session-projection/src/index.ts:454-459`，每 key 首次读打一条弃用警告）。资源行 ⑧ 段与本次新增的 `subagentCatalog` 读都走它；迁移到 handle 形态记为后续项。
+- **名册范围**：只列运行根的**直接**子代理（与宿主 TeamBoard 同源同范围）；更深层后代不冒充成员。`subagents.rootOf` 缺席或抛错时退回调用方自己。
+
+### 套件抖动（同一份代码的两次读数，如实记录）
+
+复核阶段用 0.6.1 代码（HEAD `3207e04`、工作树无改动）跑出过两种结果：`assertion total: 1814 (failed: 4)`（EXIT=1）与 `assertion total: 1814 (failed: 0)`（EXIT=0）。⇒ 判为**抖动**，不作为适配判据；此后本仓的「全绿」读数一律以「同一套件连续两次同结果」为准（本次 0.6.2 的绿相读数是 `1812/0`，红相读数 `1812/43` 与之同版本、同测试文件）。
+

@@ -1,6 +1,6 @@
 {
   "name": "dsh-team-link",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Session deep links + full session export + approved cross-session messaging + team identity/lifecycle (roster, watchdog, broadcast, rotation) for DeepSeek Harness (dsh). Formerly dsh-session-link-pro.",
   "type": "module",
   "main": "lib/index.js",
@@ -24,7 +24,8 @@
     "test": "node host-half.test.mjs && node client-half.test.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": ">=0.2.0-rc.1"
   },
   "dsh": {
     "bundle": {

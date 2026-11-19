@@ -4,6 +4,28 @@
 
 格式：每个版本按 **修了什么 → 为什么 → 怎么验证** 组织。凡涉及行为修复的条目都附**变异验证**证据（修复前必红 / 修复后全绿），这是本仓库的验收文化。
 
+## 0.6.2 — 2026-11-19（适配：DSH 0.2.2-rc.5 —— 两处 P1 断裂 ＋ 清单 engines.dsh）
+
+**一句话**：宿主 0.2.2 候选期删掉了本插件依赖的两个宿主方法，0.6.1 在 0.2.2-rc.5 上因此**丢了两条 HTTP 读路由**并**读不出 agent-team 名册**；本版把两处都迁到宿主的新契约上，并把兼容性闸门的判定源显式写进清单。
+
+**改了什么**：
+
+- **P1-① 两条读路由改走平台准入**（`lib/read-surface.js`）：宿主在 **0.2.2-rc.2** 移除了 `connection.requestRejection`（升级指南 `v0.2.2-rc.2/connection-page-peer`），替代面是 `connection.admit(request): PeerAdmission`。旧实现把「该方法在场」当作**挂载前置条件** ⇒ 新宿主上 `mount()` 恒答 `no-rejection`、`GET /team-link/export` 与 `GET /team-link/panel` **一条都不注册**（真机症状：页头导出按钮 404、团队面板显示「面板数据不可用」）。现在：两条路由显式声明 `auth: "required"`（`WebRoute.auth` 的默认值，写明是为了可审计），平台在 handler 之前完成准入并把 `peer` 作为第三个参数交进来；handler 只守自己那一半 —— `admissionRejection(peer)` 在没有 peer 时回 503 `unavailable` 且**一个字节都不读**（fail-closed 未变）。挂载门只等 `webServer` 一个服务，`connection` 不再是依赖。
+- **P1-② agent-team 名册读面迁移**（`lib/read-surface.js` 的 `probeAgentTeams`）：宿主的 `agentTeams` 服务仍在，但公开面已换成 `isEnabled(caller)` / `setEnabled(root, enabled)` ＋ 任务板四法，`tryMembership(agent)` / `listMembers(agent)` **已删除**（`git grep` 读数：0.2.2-rc.1 有 31 处命中，rc.5 为 0）。探测改为判 `isEnabled`（形状）＋ `isEnabled(agent)`（本次调用方所在的会话树开没开团队）；成员行改由 `subagentCatalog` 投影给出（`{ id, activity, mode, label? }`），归一化成 `memberLine` 认的 `{ id, name, role, status }`。**范围如实标注**：只列运行根的**直接**子代理（与宿主 TeamBoard 同源同范围），深层后代不冒充成员；`subagents.rootOf` 缺席时退回调用方自己。
+- **清单补 `engines.dsh`**（`package.json`）：`>=0.2.0-rc.1`。宿主自 **0.2.1-alpha.3** 起「有 `engines.dsh` 就只看它，peer 区间被忽略」（`@deepseek-ai/dsh-app-boot` 的 `plugin-compatibility.ts`：`unmetRequirements()`）。本包从此把「能不能装上」收成一个显式开关：0.1.x 宿主会被**明确拒装**（而不是静默丢包），要用老宿主请留在 0.6.1。
+
+**验证（实测）**：
+
+- **红相（新判据 × 旧实现）**：`git stash push -- lib/read-surface.js lib/index.js` 后跑 `node host-half.test.mjs` ⇒ `assertion total: 1812 (failed: 43)`、**EXIT=1**（适配回归锁在旧实现上必红：`omitConnection` / `connectionWithoutRejection` 两种形状下旧实现是**零路由**、新判据要求**两条路由**；其余红项是 `B/U*` 形态族与 `W1/W4` 面板族因名册读不到而连带红）。
+- **绿相（新判据 × 新实现）**：`git stash pop` 后同一套件 ⇒ `ALL PASS / assertion total: 1812 (failed: 0)`（宿主）＋ `310 (failed: 0)`（客户端）。
+- **新增 4 条适配回归锁**（断言名以 `U2（★ 适配回归锁）` / `U2 对照（★ 适配回归锁）` / `U2 契约（路由级准入）` / `W1（★ 适配回归锁）` 开头）——它们是「宿主删了 requestRejection 也不许丢路由」这件事的机械守卫。
+
+#### 残余声明（如实）
+
+- **客户端 bundle 未重建**：`lib/client.js` 仍是旧式 `<style data-plugin-css>` 自注入形态。按 `v0.2.2-rc.2/client-module-metadata`，旧 bundle **仍可加载**（新 renderer 依 `meta` 安装样式，且不再删除这类 style 元素）——本轮只记录、不重建，等下一次 UI 改动一起做。
+- **`sessionProjections.stateOf(session, key)` 已弃用但仍可用**（宿主 `session-projection/src/index.ts:454-459`：每个 key 首次读打一条弃用警告）。资源行 ⑧ 段与面板的 `subagentCatalog` 读都走它；迁移到 handle 形态记为后续项（不在本轮）。
+- **测试套件有抖动**：同一份代码两次跑出现过 `1814 (failed: 4)` 与 `1814 (failed: 0)` 的差异（0.6.1 套件的总数；0.6.2 适配后为 **1812**）（详见 `docs/verification-log.md` 的 2026-11-19 一节）；本轮「全绿」读数取自抖动之后的稳定跑，复跑纪律见该节。
+
 ## 0.6.1 — 2026-11-07（补丁：测试债收口 t-5 / t-11 / t-13 ＋ 批 AA 的 ensure 实时改写纠正）
 
 **一句话**：清掉三条存量测试债（Aw5 计数不变式、批 Q 升级窗口三格覆盖、批 S 的 vacant 角色键），并纠正批 AA 里一处「过度主动」的行为 —— ensure 入口不再改写看门狗 targets（它会把自定义/夹具 targets 覆盖掉，判据 U1/U3 当场抓到）。
