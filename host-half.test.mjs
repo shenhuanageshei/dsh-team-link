@@ -7984,8 +7984,8 @@ check("U2: ... the export tool keeps working regardless (§4.1: 只降级该面�
 	noConnEnv.tool("team_link_export") !== undefined);
 const noRejectionEnv = setup({ sessions: [], connectionWithoutRejection: true });
 const noRejectionWarns = noRejectionEnv.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
-check("U2 对照: a connection WITHOUT `requestRejection` is the second reason code — still no route, one line naming the missing fence itself",
-	noRejectionEnv.routes.length === 0 && noRejectionWarns.length === 1 && noRejectionWarns[0].includes("(connection without requestRejection())"));
+check("U2 对照（0.2.2-rc.3+ 宿主契约）: a connection WITHOUT `requestRejection` is that host generation's SHAPE, not a missing fence — both routes now mount, each declaring `auth: \"required\"` explicitly, and the activation warn stays silent",
+	["/team-link/export", "/team-link/panel"].every((p) => noRejectionEnv.routes.some((r) => r.path === p && r.auth === "required")) && noRejectionWarns.length === 0);
 
 // U3 — neither service ever arrives: the pre-existing degradation red line
 // (no route, one warn) still holds through the new two-service gate.
@@ -9709,8 +9709,8 @@ check("W1: 同源已登录的非 GET 请求照旧 405 + allow: GET（面板与�
 	pnPostPanel.status === 405 && String(pnPostPanel.headers.allow) === "GET");
 const pnNoConnEnv = pnSetup({ omitConnection: true });
 const pnNoRejEnv = pnSetup({ connectionWithoutRejection: true });
-check("W1: 挂载期成对门也覆盖面板路由 —— 栅栏缺席 / 没有 requestRejection 时**一条路由都不存在**（不是「挂上了再在请求期补门」）；而两个服务都在时它确实在（所以这句不是「反正都没挂」）",
-	pnRouteOf(pnEnv) !== undefined && pnNoConnEnv.routes.length === 0 && pnNoRejEnv.routes.length === 0);
+check("W1: 挂载期成对门也覆盖面板路由 —— **没有 connection 服务**时一条路由都不存在（不是「挂上了再在请求期补门」）；而 0.2.2-rc.3+ 那种「connection 在、但没有 requestRejection」的宿主上，它必须挂上并显式声明 auth:\"required\"（把把关让给宿主准入，不是不管）；两个服务都在时它当然在（所以这句不是「反正都没挂」）",
+	pnRouteOf(pnEnv) !== undefined && pnNoConnEnv.routes.length === 0 && pnNoRejEnv.routes.some((r) => r.path === "/team-link/panel" && r.auth === "required"));
 
 // --- W2：落点行与宿主**同源**（同一函数，不是各写一份字符串） -------------------
 const pnPlacement = pnCall.json === null || pnCall.json === undefined ? "" : String(pnCall.json.placementLine ?? "");
