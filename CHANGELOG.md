@@ -4,6 +4,31 @@
 
 格式：每个版本按 **修了什么 → 为什么 → 怎么验证** 组织。凡涉及行为修复的条目都附**变异验证**证据（修复前必红 / 修复后全绿），这是本仓库的验收文化。
 
+## 0.6.2-dsh023 — 2026-11-30（兼容 DSH 0.2.2-rc.3+ / 0.2.3-alpha.3：读路由改吃宿主路由级 `auth`）
+
+**一句话**：DSH 0.2.2-rc.2 之后把 `connection.requestRejection` 从 Connection 移除（升级说明 `connection-page-peer`：准入改为路由级 `auth` 规则 + 准入后的 Peer），而本仓把这道 API 当**路由挂载的硬门** —— 新宿主上两条读路由（`GET /team-link/export` 与 `GET /team-link/panel`）**一条都不挂载**，真机表现是侧栏团队面板空白、控制台 `GET /team-link/panel?session=… → 404`，而宿主的工具 / 看门狗 / 状态卡全部正常（只有 webServer 这条面受影响）。本版把把关人从「插件自建栅栏」换成「宿主路由级准入」，**旧宿主行为一字不改**。
+
+**改了什么**（均在 `lib/read-surface.js`）：
+
+- `mount()`：删掉 `return "no-rejection"` 这道硬门，改为只记 `fenceExpected`（**挂载时**是否曾有该 API）。`connection` 服务整个缺席仍是 `no-connection`（不挂路由）。
+- 两条 `webServer.register`：显式声明 `auth: "required"` —— 不让「宿主默认值恰好是 required」这条隐式事实当唯一栅栏；默认值将来若变，这里不会静默放开。
+- `exportGateRejection(…, fenceExpected)`：`connection` 整个不见 ⇒ **两代宿主都 503**（与宿主代无关）；服务在、挂载时有该 API 而请求时没了 ⇒ 仍 503（§4.1 ② 的 torn-window 语义不变）；挂载时就没有 ⇒ 返回 `null`，交回宿主准入裁决。
+
+**判据（两处原地改写，条数不变）**：`U2 对照`（无 `requestRejection` 的连接 ⇒ 两条路由都挂载且各自声明 `auth: "required"`，激活告警保持静默）与 `W1`（同一事实的面板路由一侧）。`U1` / `U1 对照`（torn-window 仍 503）/ `U2` / `U3` / `U4` / `U5` / `U6` 一条未动且仍绿 —— 旧宿主语义零变更。判据条数不变，故 `Rr8` / `Tr7` / `X5` 的条数锁仍成立。
+
+**验证（实测；真 node，退出码不经管道）**：
+
+- 基线（改动前）：`node host-half.test.mjs` ⇒ `ALL PASS / assertion total: 1814 (failed: 0)` `EXIT:0`；`node client-half.test.mjs` ⇒ `ALL PASS / 310 (failed: 0)` `EXIT:0`。
+- 只改实现、未动判据 ⇒ `1814 (failed: 5)` `EXIT:1`，红项恰为 `U2 对照` / `W1` ＋ 三条「既有判据必须全绿」的级联锁（`Rr8` / `Tr7` / `X5`）—— 即**契约变更点只有那两处**。
+- 判据改完后 ⇒ 两侧全绿（读数同上）。
+
+#### 残余声明（如实）
+
+- 本机 DSH **0.2.3-alpha.3** 上：改前 `/team-link/panel` 恒 404（两个不同会话都复现），改并重启后侧栏团队面板恢复显示（操作者侧观察）。
+- `sidebar.footer.action`（侧栏底部「会话工具」入口）在 0.2.3 上另报 `[dsh-team-link] sidebar.footer.action entry NOT registered — missing workspaces, uiWorkspace` —— **另一处契约漂移，本版未修**（插件自身的 guarded 降级只丢这一个入口）。
+- `describeMountFailure` 里 `"no-rejection"` 的措辞分支现已无路径返回（**保留未删**：宿主若回退该 API 仍可用；删除属独立清理单）。
+- peer 区间未改动：`^0.2.0-rc.1` 在 `includePrerelease` 下已覆盖 0.2.3-alpha.3（实证：宿主半边一直加载成功，只是路由面缺失）。
+
 ## 0.6.1 — 2026-11-07（补丁：测试债收口 t-5 / t-11 / t-13 ＋ 批 AA 的 ensure 实时改写纠正）
 
 **一句话**：清掉三条存量测试债（Aw5 计数不变式、批 Q 升级窗口三格覆盖、批 S 的 vacant 角色键），并纠正批 AA 里一处「过度主动」的行为 —— ensure 入口不再改写看门狗 targets（它会把自定义/夹具 targets 覆盖掉，判据 U1/U3 当场抓到）。
