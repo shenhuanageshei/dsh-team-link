@@ -5440,3 +5440,50 @@ assertion total: 1803 (failed: 0)
 
 复核阶段用 0.6.1 代码（HEAD `3207e04`、工作树无改动）跑出过两种结果：`assertion total: 1814 (failed: 4)`（EXIT=1）与 `assertion total: 1814 (failed: 0)`（EXIT=0）。⇒ 判为**抖动**，不作为适配判据；此后本仓的「全绿」读数一律以「同一套件连续两次同结果」为准（本次 0.6.2 的绿相读数是 `1812/0`，红相读数 `1812/43` 与之同版本、同测试文件）。
 
+
+## 2026-12-08 DSH 0.2.2-rc.5 读路由准入的真机纠正（0.6.3）：0.6.2 的前提不成立 ⇒ 面板恒 503
+
+> **这是一份更正记录**：下面同时给出（a）2026-11-19 那一节里**作废的**结论，（b）本轮实测拿到的替换结论。
+> 2026-11-19 节的「边界与残余」里那句「**401 不能证明路由在不在**（平台准入发生在路由匹配之前）」基于「平台会在 handler 之前准入」这一**假设**；本机实测该假设不成立（宿主没有这道准入，见下），所以那句话作废。替换后的三态校准见本节末。
+
+### 现象（用户面）
+
+- 团队面板显示「⚠ 面板数据不可用：面板路由返回 HTTP 503」；导出按钮同症状。
+- 代理实测（重启前，端口 61891）：`curl http://127.0.0.1:61891/team-link/panel` ⇒ **503**、body `unavailable`；`GET /team-link/export?session=nope` ⇒ 同样 503。
+- 这不是「路由没挂上」（那会 404，已校准：`/team-link/nonexistent` / `/team-link/pan` / `/nope-zzz` 三处都回 **404**），而是**路由在、裁决没走通**。
+
+### 根因（宿主源码读数，0.2.2-rc.5 桌面版 `resources/app.asar`）
+
+| 0.6.2 的断言 | 实测 | 出处 |
+| --- | --- | --- |
+| 宿主自 0.2.2-rc.2 起删掉了 `connection.requestRejection` | **仍在**，且是 `admit` 的薄包装 | `dsh-client-connection/lib/index.js:737`（`requestRejection`）／`:742`（`admit`） |
+| `WebRoute` 声明 `auth`，平台在 handler 之前准入 | `WebRoute` **没有 `auth` 字段**；`handler: (req, res) => void | Promise<void>` | `dsh-host-webserver/src/index.ts:52-57` |
+| 平台把被准入的 `peer` 作第三参数交进 handler | 调用点只有两个参数 | `dsh-host-webserver/lib/index.js:471`「`await responder.handler(req, res)`」 |
+
+⇒ `admissionRejection(peer)` 里 `peer` 恒为 `undefined` ⇒ 恒 503。
+
+### 改了什么（0.6.3）
+
+`admissionRejection(connection, request, peer)` 三层：① `peer` 在场 ⇒ 放行；② `connection.admit(request)` 答 `{ peer }` ⇒ 放行、答 `{ rejection: 401|403 }` ⇒ 原样；③ `connection.requestRejection(request)`（老宿主）；④ 都问不到 ⇒ 503。两条路由的 handler 第一句都改为 `admissionRejection(target.get?.("connection"), req, peer)`；`auth: "required"` 降级为说明性声明。挂载门维持「只等 `webServer`」。
+
+### 读数（本机实跑，命令与原文）
+
+- **绿相**：`node host-half.test.mjs` ⇒ `ALL PASS / assertion total: 1814 (failed: 0)`、`EXIT=0`；`node client-half.test.mjs` ⇒ `assertion total: 310 (failed: 0)`、`EXIT=0`。
+- **红相**（`git stash push -- lib/read-surface.js` 退回 0.6.2、测试不动、跑到自然结束）：**`8 FAILURE(S)` / `assertion total: 1814 (failed: 8)` / `EXIT=1`**。其中 **5 条行为锁** —— `U1（纯函数）` · `U1（没有第三个参数 ⇒ handler 自己问 connection）` · `U2（★ 适配回归锁：已认证 ⇒ 200）` · `W1（两条路由同判）` · `W1 对照（★ 适配回归锁：面板 200）`；另 **3 条连带红**（`批 R · Rr8` / `批 T · Tr7` / `批 X · X5` 断言「既有判据全绿」，前面红了它们必红）。★ 第一次红相尝试在 `批 J · U6` 之后卡住被 kill（无汇总行），同一配方重跑后补齐。
+- **真机复验**（重启后，端口 63365）：`GET /team-link/panel` ⇒ **401 `unauthorized`**（无 cookie，裁决来自 `connection.admit`）、`GET /team-link/export?session=nope` ⇒ 401；对照未匹配路径 ⇒ 404。
+- **基线同步（都是同一次实测推出来的数）**：新增 2 条适配回归锁 ⇒ 总数 `1814 = 1812 + 2`；Rr8 新增具名常量 `RR_DELTA_1208 = 2`、Tr7 `1760 → 1762`、X5 `1799 → 1801`。
+
+### 三态校准（替换 11-19 那句作废结论）
+
+| 状态码 | 含义 | 处置 |
+| --- | --- | --- |
+| **401** | 路由在，裁决也走通了（`connection.admit` 说没认证） | 正常；浏览器带 cookie 时才是 200 |
+| **503** | 路由在，但**问不出**准入结论（服务缺席 / 形状不认 / 栅栏抛错） | 查 `connection` 服务与 `admit`/`requestRejection` 形状 |
+| **404** | 路由**没挂上** | 查 `webServer` 服务与挂载链（`registerReadRoutes`） |
+
+### 残余（如实）
+
+- 红相已跑完整（`1814 (failed: 8)` / `EXIT=1`，见上）；第一次卡住的那次按「同一配方重跑」补齐，不冒充。
+- 浏览器侧 200 未由代理直接取证（代理没有浏览器 cookie）；按交付评审建议**裁定「GUI 眼视即验收」**，待用户回执。
+- **交付评审（advisor, type=code）**：`VERDICT: PASS`、无 🔴；3 🟡 ＋ 3 🔵 的处置 —— 档头字节读数改指针、删除死夹具 `lateConnection`/`provideConnection`、删除 dead import `node:fs/promises`、老宿主分支收成「只有 `undefined` 放行」、`admit` 的同步契约写进注释并加 thenable 兜底；第六条「证据各缺一半」由本轮的红相重跑 ＋ 上述 GUI 眼视裁定处置。
+- 合规档逐档字节表按本轮实测全表重写（`lib/read-surface.js` 65,202；`lib/index.js` 仍 262,115）。

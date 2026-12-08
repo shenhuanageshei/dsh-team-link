@@ -1045,12 +1045,22 @@ function makeQuery(sessions, eventsBySession = {}, surfaceReadHook) {
  */
 function makeConnection({ reject } = {}) {
 	const calls = [];
+	const verdict = (request) => {
+		calls.push(request);
+		return typeof reject === "function" ? reject(request) : undefined;
+	};
 	return {
 		calls,
+		// 0.2.2-rc.5 的真实形状：`admit(request)` 是主路（答 `{ peer }` / `{ rejection }`），
+		// `requestRejection(request)` 仍在、但只是它的一层薄包装（宿主
+		// `dsh-client-connection/lib/index.js:737-750`）。夹具两个都给，判据因此能分开测两层。
 		service: {
+			admit(request) {
+				const rejection = verdict(request);
+				return rejection === undefined || rejection === null ? { peer: { id: "peer-stub" } } : { rejection };
+			},
 			requestRejection(request) {
-				calls.push(request);
-				return typeof reject === "function" ? reject(request) : undefined;
+				return verdict(request);
 			},
 		},
 	};
@@ -1202,7 +1212,6 @@ function setup({
 	connectionStub = undefined,
 	omitConnection = false,
 	connectionWithoutRejection = false,
-	lateConnection = false,
 	omitAgentsCreate = false,
 	policyHome = undefined,
 	/** ★ 批 K 的夹具缝：**显式**指定本夹具的私有 DSH_HOME（`policyHome` 那个名字已被「三态开关」
@@ -1339,15 +1348,15 @@ function setup({
 	// whose wording must come from the same single read.
 	const webServerService = webServerWithoutRegister ? {} : { register(route) { routes.push(route); return () => {}; } };
 	if (!lateWebServer) ctx.provide("webServer", webServerService);
-	// 批次 1 (§4.1): the export route's SECOND gate service. It is provided by
-	// default (the shape the real host has — the platform's own routes read it),
-	// so every pre-existing case above keeps exercising the fenced fast path.
-	// `omitConnection` / `lateConnection` are the two degradation fixtures of the
-	// mount-time gate, `connectionWithoutRejection` is its second reason code, and
-	// `connectionStub` lets a case install the platform's own rule (makeFencedConnection).
+	// 批次 1 (§4.1): the export route's admission service. Provided by default
+	// (the shape the real host has), so every pre-existing case above keeps
+	// exercising the admitted fast path. ★ 0.6.2 起它**不是**挂载前置条件：
+	// `omitConnection`（服务缺席）与 `connectionWithoutRejection`（形状不认）都只让
+	// **请求期**回 503，两条路由照样挂上；`connectionStub` 让用例装自己的裁决规则
+	// （makeConnection / makeFencedConnection）。
 	const connection = connectionStub ?? makeConnection();
 	const connectionService = connectionWithoutRejection ? {} : connection.service;
-	if (!omitConnection && !lateConnection) ctx.provide("connection", connectionService);
+	if (!omitConnection) ctx.provide("connection", connectionService);
 	if (settings !== undefined && !lateSettings) ctx.provide("settings", settings.service);
 	// The `goals` service is optional by design (§3.1): absent here means the
 	// degraded path, present means a goal view (or `undefined` for "no goal").
@@ -1428,12 +1437,6 @@ function setup({
 		ctx.provide("webServer", webServerService);
 		await new Promise((resolve) => { setTimeout(resolve, 0); });
 	};
-	/** ... and the same handle for the fence provider (批次 1 §4.1: the route waits
-	 * for BOTH services, so a case can bring them up one at a time). */
-	const provideConnection = async () => {
-		ctx.provide("connection", connectionService);
-		await new Promise((resolve) => { setTimeout(resolve, 0); });
-	};
 	/** 评审 round-2 🟡 #1 handle: mount the settings stub as a REAL cordis plugin
 	 * fiber, so `fiber.dispose()` retires the service through cordis itself (which
 	 * deactivates the plugin's `ctx.inject(["settings"], …)` fiber — the event the
@@ -1463,7 +1466,7 @@ function setup({
 	const invoke = (rawInput, agent = senderAgent) => ({ commandId: "cmd-test", agent, rawInput, attachments: [], signal: new AbortController().signal });
 	/** G2 handle: the provider-side peak of concurrent `agents.create` calls. */
 	const maxCreateInFlight = () => createInFlight.max;
-	return { policyHome: policyDir, systemPrompt, projections: projectionsStub, ctx, prepared, setFailWith: (error) => { failWith = error; }, setHiddenAgent: (id, value) => { if (value) hidden.add(id); else hidden.delete(id); }, setScript: (entry) => { uq.script.push(entry); }, registeredTools, routes, senderAgent, senderCalls, targetAgent, targetCalls, uq, tool, settings, log, query, provideSettings, provideSettingsFiber, provideWebServer, provideConnection, connection, provideCommands, agentPresets, workspaceRegistry, sessionTitle, agentDefaultModel, permissionPresets, agentFor: (id) => agents.get(id), extraCalls, commands, created: agentFactory.created, creates: agentFactory.creates, actionLog, invoke, maxCreateInFlight, resumeCalls, resumeRecords, resumedAgents, agents };
+	return { policyHome: policyDir, systemPrompt, projections: projectionsStub, ctx, prepared, setFailWith: (error) => { failWith = error; }, setHiddenAgent: (id, value) => { if (value) hidden.add(id); else hidden.delete(id); }, setScript: (entry) => { uq.script.push(entry); }, registeredTools, routes, senderAgent, senderCalls, targetAgent, targetCalls, uq, tool, settings, log, query, provideSettings, provideSettingsFiber, provideWebServer, connection, provideCommands, agentPresets, workspaceRegistry, sessionTitle, agentDefaultModel, permissionPresets, agentFor: (id) => agents.get(id), extraCalls, commands, created: agentFactory.created, creates: agentFactory.creates, actionLog, invoke, maxCreateInFlight, resumeCalls, resumeRecords, resumedAgents, agents };
 }
 
 function execFor(agent) {
@@ -7909,25 +7912,46 @@ const fenceRoute = fenceEnv.routes.find((route) => route.path === "/team-link/ex
 // U1 (a) — the decision itself, as a pure function on the frozen `__testing`
 // surface (§4.1 ②'s 可测面): no HTTP fixture is needed to read the verdict.
 const admissionRejection = __testing.admissionRejection;
-check("U1（纯函数）: 「有没有被准入 → 状态码|null」是 `__testing` 冻结面上的纯函数 —— 平台交来的 peer ⇒ null（放行），peer 缺席 / null ⇒ 503（fail-closed）",
+const ADMIT_REQ = { method: "GET", url: "/team-link/export?session=session-fence", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } };
+const admitStub = (answer) => ({ admit() { return answer; } });
+check("U1（纯函数）: 裁决按「宿主交来的东西」分层 —— peer 直给 ⇒ null；connection.admit 答 { peer } ⇒ null、答 401/403 ⇒ 原样；requestRejection 的老形状仍认；三层都问不到 ⇒ 503（fail-closed，抛错的栅栏同样不算放行）",
 	typeof admissionRejection === "function"
-	&& admissionRejection(ADMITTED_PEER) === null
-	&& admissionRejection(undefined) === 503
-	&& admissionRejection(null) === 503
+	&& admissionRejection(undefined, ADMIT_REQ, ADMITTED_PEER) === null
+	&& admissionRejection(admitStub({ peer: ADMITTED_PEER }), ADMIT_REQ, undefined) === null
+	&& admissionRejection(admitStub({ rejection: 401 }), ADMIT_REQ, undefined) === 401
+	&& admissionRejection(admitStub({ rejection: 403 }), ADMIT_REQ, undefined) === 403
+	&& admissionRejection(undefined, ADMIT_REQ, undefined) === 503
+	&& admissionRejection(admitStub(undefined), ADMIT_REQ, undefined) === 503
+	&& admissionRejection({}, ADMIT_REQ, undefined) === 503
+	&& admissionRejection({ admit() { throw new Error("栅栏抛了"); } }, ADMIT_REQ, undefined) === 503
+	&& admissionRejection({ requestRejection() { return undefined; } }, ADMIT_REQ, undefined) === null
+	&& admissionRejection({ requestRejection() { return null; } }, ADMIT_REQ, undefined) === 503
+	&& admissionRejection({ requestRejection() { return 403; } }, ADMIT_REQ, undefined) === 403
+	&& admissionRejection(admitStub(Promise.resolve({ peer: ADMITTED_PEER })), ADMIT_REQ, undefined) === 503
 	&& Object.isFrozen(__testing));
 
-// U1 (b) — 平台准入之后才轮到 handler：没有 peer 就没有字节（fail-closed），有 peer 就照常服务。
-// 跨站 / 未登录这两档由平台在**路由之前**拒掉（见下面那条 `auth: "required"` 契约断言），
-// handler 根本不会跑到 —— 所以这里测的是「handler 自己那一半」，而不是重放平台的规则。
+// U1 (b) — 0.2.2-rc.5 的 handler 只有 `(req, res)`：没有第三参数时，裁决由 handler 自己
+// 向 `connection.admit` 要 —— 因此「未认证」这条路必须走到 401，而不是恒 503。
 const noPeer = await callRoute(fenceRoute, {
 	method: "GET",
 	url: "/team-link/export?session=session-fence&format=json",
 	headers: { host: "127.0.0.1:3080" },
 });
-check("U1（无 peer ⇒ 503）: handler 拿不到准入结果时**一个字节都不给** —— 503 + `unavailable`，没有会话 id、没有正文，且 `sessionQuery.readSession` 一次都没被调用（§5 B2 fail-closed）",
-	noPeer.statusCode === 503 && noPeer.body === "unavailable"
+check("U1（没有第三个参数 ⇒ handler 自己问 connection）: 无 cookie 的请求回 401 `unauthorized`（`connection.admit` 的裁决），**一个字节都不给** —— 没有会话 id、没有正文，且 `sessionQuery.readSession` 一次都没被调用（§5 B2 fail-closed）",
+	noPeer.statusCode === 401 && noPeer.body === "unauthorized"
 	&& !noPeer.body.includes("栅栏夹具正文") && !noPeer.body.includes("session-fence")
 	&& fenceEnv.query.readSessionCalls.length === 0);
+
+// ★ 2026-12-08 适配回归锁（真机症状的本体）：handler 只有两个参数、宿主**不**传 peer，
+// 但 `connection.admit` 认得这个已认证的 cookie ⇒ 请求必须照常服务。
+// 这条在 0.6.2 上红（恒 503「unavailable」），修好之后绿。
+const hostShaped = await callRoute(fenceRoute, {
+	method: "GET",
+	url: "/team-link/export?session=session-fence&format=md",
+	headers: { host: "127.0.0.1:3080", origin: "http://127.0.0.1:3080", cookie: "dsh_session=ok" },
+});
+check("U2（★ 适配回归锁）: 0.2.2-rc.5 的真实形状（`WebRoute.handler(req, res)`、没有 peer 第三参数）下，已认证请求**照常服务** ⇒ 200 + 正文（0.6.2 在这里恒回 503，即真机的「面板数据不可用」）",
+	hostShaped.statusCode === 200 && hostShaped.body.includes("栅栏夹具正文"));
 const withPeer = await callRoute(fenceRoute, {
 	method: "GET",
 	url: "/team-link/export?session=session-fence&format=md",
@@ -7937,33 +7961,33 @@ const withPeer = await callRoute(fenceRoute, {
 check("U1 对照（有 peer ⇒ 服务）: 同一台 handler、同一条路由，平台交来 peer 时照常出字节 —— 上面那条 503 因此不是「什么都拒」的空断言",
 	withPeer.statusCode === 200 && withPeer.body.includes("栅栏夹具正文"));
 
-// ★ 0.6.2 适配回归锁（本次改动的**红相**本体）：宿主 0.2.2-rc.2 删掉了
-// `connection.requestRejection`，而 0.6.1 把它当成挂载前置条件 ⇒ 两条读路由在新宿主上
-// **一条都没注册**。下面两条把「connection 缺席 / connection 没有那个方法」都钉成
-// 「路由照样挂上」—— 这正是当时缺、而修好之前会红的那组断言。
+// 挂载期不等 `connection`（0.6.2 起）：它的缺席/形状断层只许影响**请求期裁决**，
+// 绝不许让两条路由整体消失 —— 后者比降级更差（真机上就是「什么都没有」）。
 check("U2（★ 适配回归锁）: connection 服务**缺席**时两条读路由照样挂上，且不再为此打降级行（旧实现的挂载门在这里返回 no-connection ⇒ 零路由）",
 	(() => {
 		const env = setup({ sessions: [], omitConnection: true });
 		const warns = env.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
 		return env.routes.length === 2 && warns.length === 0 && env.tool("team_link_export") !== undefined;
 	})());
-check("U2 对照（★ 适配回归锁）: connection 在场但没有 `requestRejection`（= DSH 0.2.2-rc.5 的真实形状）时同样照挂（旧实现在这里返回 no-rejection ⇒ 零路由）",
+check("U2 对照: connection 是个空对象（两种裁决方法都没有）时同样照挂 —— 形状断层只让请求期回 503，不让路由消失",
 	(() => {
 		const env = setup({ sessions: [], connectionWithoutRejection: true });
 		const warns = env.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
 		return env.routes.length === 2 && warns.length === 0;
 	})());
-check("U2 契约（路由级准入）: 两条读路由都显式声明 `auth: \"required\"`、且都是 exact 路由 —— handler 里那一半的 fail-closed 之前，平台会先在路由之前完成准入（0.2.2-rc.2 起的契约）",
+check("U2 契约（路由形状）: 两条读路由都是 exact 路由、且都带上那句说明性声明 `auth: \"required\"`（0.2.2-rc.5 的 `WebRoute` 没有这个字段、平台不读它 —— 判据只钉「声明还在」，任何断言「平台据此准入」的说法都是假的，见 `__testing.admissionRejection` 的实现）",
 	(() => {
 		const env = setup({ sessions: [] });
 		return env.routes.length === 2 && env.routes.every((route) => route.auth === "required" && route.kind === "exact");
 	})());
 
-// 挂载期那次「服务还没激活」的窗口仍然只留一行 warn（与准入无关的那半条既有契约）。
-const tornEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS } });
+// 请求期纵深：路由挂着、但 `connection` 这个服务**不在**（或形状不认）⇒ 问不出任何结论
+// ⇒ 503 + 零读。任何时序下都不存在一条「没人守」的路由（§5 B2）。
+const tornEnv = setup({ sessions: [FENCE_SESSION], eventsBySession: { "session-fence": FENCE_EVENTS }, omitConnection: true });
 const tornRoute = tornEnv.routes.find((route) => route.path === "/team-link/export");
-check("U1 对照（请求期纵深）: 路由挂上之后，一次**没有 peer** 的请求仍然以 503 收尾而不是服务 —— 任何时序下都不存在一条「没人守」的路由（§5 B2）",
-	(await callRoute(tornRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=json", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } })).statusCode === 503);
+const tornCall = await callRoute(tornRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=json", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } });
+check("U1 对照（无 connection ⇒ 503，且零读）: 两条路由照样挂上，但问不到准入结论时 503 `unavailable`、一个字节不给、readSession 未被调用 —— 挂载期不等 connection，请求期就绝不放行",
+	tornCall.statusCode === 503 && tornCall.body === "unavailable" && tornEnv.query.readSessionCalls.length === 0);
 
 // U5 — 已准入的调用方拿到的东西一字未变（准入收紧的是「谁进来」，不是「进来给什么」）。
 // 用**独立夹具**：readSession 的计数判据必须只看到本次那一次读（fenceEnv 在上面已经服务过一次）。
@@ -7993,7 +8017,7 @@ check("U6: a non-GET method is refused with 405 (and `allow: GET`) instead of be
 	posted.statusCode === 405 && posted.headers?.allow === "GET" && postEnv.query.readSessionCalls.length === 0);
 
 // U3/U4 — 服务还没激活时仍然挂不上（与准入无关的那半条既有契约）：一行 warn、零路由。
-// 0.6.2 起只等 `webServer` 一个服务，所以 `lateConnection` 不再影响任何判断。
+// 0.6.2 起只等 `webServer` 一个服务：`connection` 在场与否**都不影响挂载**（它的缺席只让请求期回 503）。
 const lateOnlyWsEnv = setup({ sessions: [], lateWebServer: true });
 const lateOnlyWsWarns = () => lateOnlyWsEnv.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
 check("U3: webServer 还没激活时零路由，窗口期仍只留一行 warn（既有的 late-attach 红线）",
@@ -9698,7 +9722,7 @@ const pnRowsOf = (call) => (pnSeg(call === null || call === undefined ? null : c
 check("W1 前置: 夹具真的折叠过（文件后端的团队已并入设置命名空间）—— 否则后面读到的是一份空状态", pnChain === 1 && (pnNs(pnEnv).data.teams ?? []).map((team) => team.name).join(",") === PN_TEAM);
 
 // --- W1：同一道栅栏（挂载期成对门 + 请求期逐例同判 + 非 GET 405 + 拒时零读）------
-const pnFenceEnv = pnSetup({ sessions: [{ header: { id: "session-fence", createdAt: 1, cwd: PN_WS }, live: true, persisted: true }], eventsBySession: { "session-fence": pnRecentEvents("session-fence") } });
+const pnFenceEnv = pnSetup({ sessions: [{ header: { id: "session-fence", createdAt: 1, cwd: PN_WS }, live: true, persisted: true }], eventsBySession: { "session-fence": pnRecentEvents("session-fence") }, connectionStub: makeFencedConnection() });
 const pnFencePanelRoute = pnRouteOf(pnFenceEnv);
 const pnFenceExportRoute = pnFenceEnv.routes.find((route) => route.path === "/team-link/export");
 /** Y7 安全调用：路由缺席（实现之前）时给一个「什么都没发生」的读数，而不是把整轮掀翻。 */
@@ -9706,19 +9730,24 @@ const pnCallRouteSafe = async (route, options) => (route === undefined || route 
 const pnFenceMark = pnFenceEnv.query.surfaceReads.length;
 const pnNoPeerPanel = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080" }, peer: undefined });
 const pnNoPeerExport = await pnCallRouteSafe(pnFenceExportRoute, { method: "GET", url: "/team-link/export?session=session-fence&format=md", headers: { host: "127.0.0.1:3080" }, peer: undefined });
-check("W1: 面板路由与导出路由在**同一道准入**下逐例同判 —— 没有 peer 时两条都 503 `unavailable`（平台准入发生在路由之前，handler 只守自己那一半）",
-	pnNoPeerPanel.statusCode === 503 && pnNoPeerExport.statusCode === 503 && pnNoPeerPanel.body === "unavailable");
-check("W1: 未被准入的面板请求**零数据外泄**（连一次 surface 读都没发生；导出路由那条缝的既有判据是 readSession 为零）—— 且那两条 503 真的来自这两条路由（路由缺席时读数是 0，不算通过）",
+check("W1: 面板路由与导出路由在**同一道准入**下逐例同判 —— 没有 peer 时两条都自己问 `connection.admit`，无 cookie ⇒ 同样回 401 `unauthorized`",
+	pnNoPeerPanel.statusCode === 401 && pnNoPeerExport.statusCode === 401 && pnNoPeerPanel.body === "unauthorized");
+// 服务缺席那一档：问不到结论 ⇒ 503（两种宿主形状下都不许「放行」）。
+const pnNoConnEnv = pnSetup({ omitConnection: true });
+const pnNoConnPanel = await pnCallRouteSafe(pnRouteOf(pnNoConnEnv), { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" }, peer: undefined });
+check("W1: connection 缺席 ⇒ 面板 503 `unavailable`（本次请求从未被裁决，不能冒充任何信任结论）",
+	pnNoConnPanel.statusCode === 503 && pnNoConnPanel.body === "unavailable");
+check("W1: 未被准入的面板请求**零数据外泄**（连一次 surface 读都没发生；导出路由那条缝的既有判据是 readSession 为零）—— 且那两条 401 真的来自这两条路由（路由缺席时读数是 0，不算通过）",
 	pnFenceEnv.query.surfaceReads.length === pnFenceMark && pnNoPeerPanel.statusCode !== 0 && pnNoPeerExport.statusCode !== 0);
-const pnFenceAllowed = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080", origin: "http://127.0.0.1:3080", cookie: "dsh_session=ok" }, peer: ADMITTED_PEER });
-check("W1 对照（★ 负相：不冒充）: 同一条路由、平台交来 peer 时**照常服务** —— 上面那两条 503 因此不是「什么都拒」的空断言",
+// ★ 适配回归锁：0.2.2-rc.5 不传 peer，认 cookie 的是 connection.admit —— 面板必须 200。
+const pnFenceAllowed = await pnCallRouteSafe(pnFencePanelRoute, { method: "GET", url: "/team-link/panel?session=session-self", headers: { host: "127.0.0.1:3080", origin: "http://127.0.0.1:3080", cookie: "dsh_session=ok" }, peer: undefined });
+check("W1 对照（★ 适配回归锁）: 同一条路由、**没有 peer 第三参数**、`connection.admit` 认这个 cookie ⇒ 照常服务（200 + placementLine）—— 上面那两条 401 因此不是「什么都拒」的空断言；0.6.2 在这里恒 503，就是真机的「面板数据不可用」",
 	pnFenceAllowed.statusCode === 200 && pnFenceAllowed.body.includes("placementLine"));
 const pnPostPanel = await pnCallOn(pnEnv, "?session=session-self", { method: "POST", headers: { host: "127.0.0.1:3080", cookie: "dsh_session=ok" } });
 check("W1: 已准入的非 GET 请求照旧 405 + allow: GET（面板与导出同形，且发生在任何读之前）",
 	pnPostPanel.status === 405 && String(pnPostPanel.headers.allow) === "GET");
-const pnNoConnEnv = pnSetup({ omitConnection: true });
 const pnNoRejEnv = pnSetup({ connectionWithoutRejection: true });
-check("W1（★ 适配回归锁）: 面板路由也不再把 connection 当挂载前置条件 —— 该服务缺席 / 没有 requestRejection 时两条路由**照样在**（0.6.1 在 DSH 0.2.2-rc.5 上正是这里零路由）",
+check("W1（★ 适配回归锁）: 面板路由也不把 connection 当挂载前置条件 —— 该服务缺席 / 是个空对象时两条路由**照样在**（挂载期等它会让路由整体消失，那是比 503 更差的结局）",
 	pnRouteOf(pnEnv) !== undefined && pnNoConnEnv.routes.length === 2 && pnNoRejEnv.routes.length === 2);
 
 // --- W2：落点行与宿主**同源**（同一函数，不是各写一份字符串） -------------------
@@ -15424,6 +15453,12 @@ const RR_FR7_15 = 15;
  * 去掉的 3 条是「重放平台自己的 Host/Origin/401 规则」（准入已移到平台层，handler 看不到那些
  * 分支），新增的 1 条是「有 peer ⇒ 照常服务」的负相对照。净 **−2**。 */
 const RR_DELTA_062 = -2;
+/** 2026-12-08 真机纠正轮（`admissionRejection(connection, req, peer)`）的净变化：**+2**。
+ * 两条新判据都钉在「handler 只有两个参数时，裁决由 handler 自己问 `connection.admit`」：
+ * ① 导出路由的已认证请求 ⇒ 200（U2 适配回归锁）；② 面板路由在 connection 缺席时 ⇒ 503。
+ * 两者都是**新增**，既有判据只改写其中 6 条（U1 纯函数 / U1 无 peer / U1 请求期纵深 /
+ * U2 对照 / W1 同判 / W1 对照），条数不变。实测总数为 **1814 = 1812 + 2**。 */
+const RR_DELTA_1208 = 2;
 const rrThisRound = (label) => RR_THIS_ROUND_PREFIXES.some((prefix) => label.startsWith(prefix));
 const rrBeforeThisRound = assertionRecords.filter((record) => !rrThisRound(record.label));
 const rrExistingRed = rrBeforeThisRound.filter((record) => !record.ok).map((record) => record.label);
@@ -15432,13 +15467,13 @@ const rrNonRrRed = rrNonRr.filter((record) => !record.ok).map((record) => record
 const rrA7 = rrNonRr.filter((record) => record.label.startsWith("A-7 "));
 const rrRrCount = assertionRecords.filter((record) => record.label.startsWith("批 R · Rr")).length;
 check(`批 R · Rr8 行为零变更（红相＝本轮改到任何既有判据的文本/期望值，或搬运动到逻辑 ⇒ 既有判据红；或判据条数变了 ⇒ 条数那一半红）: 本轮**之前**已有的断言现读 **${rrBeforeThisRound.length}** 条、**全部绿**（红项 ${show(rrExistingRed)}）；其中**非 Rr** 既有判据 **${rrNonRr.length}** 条 = **${RR_BASELINE_1697}**（拆分前的宿主套件基线）＋ **${RR_FR7_15}**（批 34 / FR-7 的 \`A-7\` 判据，**非批 R**；现读 ${rrA7.length} 条），非 Rr 红项 ${show(rrNonRrRed)}；批 R 自己的 \`Rr*\` 判据现读 **${rrRrCount}**（本单之前 10 条 ＋ 本单新增 4 条；本行即第 **${rrRrCount + 1}** 条）；本行求值时 \`assertions\` = **${assertions}**（＋本行 ⇒ **${assertions + 1}**）。★ 判定面**只**是「行为零变更」：既有断言全绿 ＋ 条数对齐；\`client-half\` 的 310 条由它自己的运行自报（本套件不代跑）。★ 如实：Rr4 现读环 = ${show(rrLibCycles)}（\`fdfc832\` 之后 \`lib/shared.js\` 已无 \`from "./rotation.js"\`、\`lib/rotation.js\` 只剩单向 \`import … from "./shared.js"\` ⇒ 旧注释里那句「真环」作废；本条按 Rr4 的**实际读数**给出，不另立断言、也不掩盖它）`,
-	rrBeforeThisRound.length === RR_BASELINE_1697 + RR_FR7_15 + 10 + RR_DELTA_062
+	rrBeforeThisRound.length === RR_BASELINE_1697 + RR_FR7_15 + 10 + RR_DELTA_062 + RR_DELTA_1208
 		&& rrExistingRed.length === 0
-		&& rrNonRr.length === RR_BASELINE_1697 + RR_FR7_15 + RR_DELTA_062
+		&& rrNonRr.length === RR_BASELINE_1697 + RR_FR7_15 + RR_DELTA_062 + RR_DELTA_1208
 		&& rrA7.length === RR_FR7_15
 		&& rrNonRrRed.length === 0
 		&& rrRrCount === 14
-		&& assertions === 1726 + RR_DELTA_062);
+		&& assertions === 1726 + RR_DELTA_062 + RR_DELTA_1208);
 
 
 
@@ -16184,9 +16219,9 @@ check("批 T · Tr6 对账：归档行数 ＋ 活文件保留行数 = 归档前�
 // --- Tr7：回归锁 —— 批 T 块之前的既有判据全绿（修复前绿，如实标负相） -----------------
 const t7Family = assertionRecords.filter((record) => !record.label.startsWith("批 T ·"));
 const t7Red = t7Family.filter((record) => !record.ok).map((record) => record.label);
-check("批 T · Tr7 既有 append / read / set-mode / block 判据族**全绿**（红相＝顺手改既有读写语义 ⇒ 本条红；**回归锁：修复前绿**，如实标注负相）: 批 T 块之前的 " + t7Family.length + " 条既有判据现读**全部绿**（红项 " + show(t7Red) + "）—— 归档是**新动词**，team_link_team_append / team_link_team_read / set-mode / block 的既有行为与判据族一条都没动；读数同时给出「本批之前的总数仍 = 1760（0.6.2 适配净 −2，见 RR_DELTA_062）」这一半"
+check("批 T · Tr7 既有 append / read / set-mode / block 判据族**全绿**（红相＝顺手改既有读写语义 ⇒ 本条红；**回归锁：修复前绿**，如实标注负相）: 批 T 块之前的 " + t7Family.length + " 条既有判据现读**全部绿**（红项 " + show(t7Red) + "）—— 归档是**新动词**，team_link_team_append / team_link_team_read / set-mode / block 的既有行为与判据族一条都没动；读数同时给出「本批之前的总数仍 = 1762（0.6.2 适配净 −2 ＋ 2026-12-08 真机纠正净 +2，见 RR_DELTA_062 / RR_DELTA_1208）」这一半"
 	+ (t7Red.length === 0 ? "" : "（实测：红项 " + show(t7Red) + "）"),
-	t7Family.length === 1760 && t7Red.length === 0);
+	t7Family.length === 1762 && t7Red.length === 0);
 
 // --- Tr8：边界（空档 / 单行 / 恰好 500）＋ 无确认服务即零写入 ＋ keepTail 参数校验 -----
 const t8 = tNewEnv("t8-ws", []);
@@ -16567,10 +16602,11 @@ const xPairRows = (env) => (env.ns.data.pairs ?? []);
 // --- X5（先跑：它读的是**本块之前**那 1799 条的全绿与总数） ----------------------
 // 为什么放在本块最前：`assertions` 在 `check()` 的实参求值那一刻仍是「本块之前」的累计数，
 // 于是「既有 1799 条全绿、一条不差」这句话可以被机器核对（而不是靠记性）。
-// 0.6.2（DSH 0.2.2-rc.5 适配）把这条基线从 1801 改成 1799 —— 净 −2，见 RR_DELTA_062。
-check("批 X · X5 既有判据全绿（as-of 批 W cc166e7；红相＝任何既有判据红、或既有条数漂移 ⇒ 本条红）: 本块之前的既有断言总数恰为 1799，且此刻 0 条失败（既有判据的文本/期望值本批一字未改）"
-	+ (failures === 0 && assertions === 1799 ? "" : "（实测：assertions=" + assertions + " failed=" + failures + "）"),
-	failures === 0 && assertions === 1799);
+// 基线沿革：1801（批 W）→ 1799（0.6.2 适配，净 −2，见 RR_DELTA_062）→ 1801（2026-12-08 真机
+// 纠正轮，净 +2，见 RR_DELTA_1208）。三个数都来自实跑，不是推算。
+check("批 X · X5 既有判据全绿（as-of 批 W cc166e7；红相＝任何既有判据红、或既有条数漂移 ⇒ 本条红）: 本块之前的既有断言总数恰为 1801，且此刻 0 条失败（既有判据的文本/期望值本批一字未改）"
+	+ (failures === 0 && assertions === 1801 ? "" : "（实测：assertions=" + assertions + " failed=" + failures + "）"),
+	failures === 0 && assertions === 1801);
 
 // --- X1：两个 claim 交错（A 的框开着时执行 B 的完整 claim，再回答 A） --------------
 let x1B = null;

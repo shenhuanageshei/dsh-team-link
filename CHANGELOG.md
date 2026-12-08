@@ -4,6 +4,46 @@
 
 格式：每个版本按 **修了什么 → 为什么 → 怎么验证** 组织。凡涉及行为修复的条目都附**变异验证**证据（修复前必红 / 修复后全绿），这是本仓库的验收文化。
 
+## 0.6.3 — 2026-12-08（真机纠正：读路由准入由 handler 自己问 `connection.admit`）
+
+**一句话**：0.6.2 把「谁能读这两条路由」的判断建在一个**不存在的前提**上——它以为宿主会在 handler 之前完成准入、并把 `peer` 当第三参数交进来；实测 0.2.2-rc.5 的 `WebRoute` 只有 `handler(req, res)`、连 `auth` 字段都没有，于是**面板与导出两条路由对任何请求都回 503**（真机症状：团队面板显示「⚠ 面板数据不可用：面板路由返回 HTTP 503」）。本版让 handler 自己向 `connection` 服务要这次裁决，并按「新宿主 → 老宿主 → 都没有」三层顺序兜住。
+
+**修了什么**：
+
+- **`admissionRejection(connection, request, peer)` 重写**（`lib/read-surface.js`）：① `peer` 在场 ⇒ 放行（未来宿主形状，不动）；② 否则问 `connection.admit(request)`——答 `{ peer }` ⇒ 放行、答 `{ rejection: 401 | 403 }` ⇒ 原样回；③ 再否则回退 `connection.requestRejection(request)`（更老的 0.2.1 形状，在 rc.5 里仍然实现着）；④ 三层都问不到 / 形状不认 / 栅栏自己抛 ⇒ **503 `unavailable`**（fail-closed 一点没放松，且「问不出结论」与「被拒绝」在状态码上仍然可分）。
+- **两条路由的 handler 第一句改为** `admissionRejection(target.get?.("connection"), req, peer)` —— `connection` 在**请求期**实时取，不在挂载期捕获。
+- **`auth: "required"` 降级为说明性声明**：注释与文档改成「0.2.2-rc.5 的 `WebRoute` 没有这个字段，平台不读它」，不再声称「平台据此在 handler 之前准入」。
+- **挂载门维持 0.6.2 的形状**（只等 `webServer`）：这一半是对的，`connection` 缺席只该让请求期回 503，不该让路由整体消失。
+
+**为什么 0.6.2 会判错（取证，全部可复核）**：
+
+| 说法（0.6.2） | 实测（0.2.2-rc.5 桌面版） |
+| --- | --- |
+| 宿主 0.2.2-rc.2 删除了 `connection.requestRejection` | **还在**：`dsh-client-connection/lib/index.js:737`，且它就是 `admit(request)` 的一层薄包装（`:742`） |
+| `WebRoute` 声明 `auth`，平台在 handler 之前完成准入 | `WebRoute` **没有 `auth` 字段**：`dsh-host-webserver/src/index.ts:52-57` 的 `handler: (req, res) => void \| Promise<void>` |
+| 平台把被准入的 `peer` 作第三参数交进 handler | 调用点只有两个参数：`lib/index.js:471` 的 `await responder.handler(req, res)` |
+| （由此推出）面板路由能正常服务 | 真机 `curl` ⇒ **503 `unavailable`**；同一进程里 `GET /team-link/export` 同样 503 |
+
+**验证（实测）**：
+
+- **绿相（新实现）**：`node host-half.test.mjs` ⇒ `ALL PASS / assertion total: 1814 (failed: 0)`、`EXIT=0`；`node client-half.test.mjs` ⇒ `310 (failed: 0)`、`EXIT=0`。
+- **红相（新判据 × 0.6.2 实现）**：用 `git stash push -- lib/read-surface.js` 把实现退回 0.6.2、测试不动、跑到自然结束 ⇒ **`8 FAILURE(S)` / `assertion total: 1814 (failed: 8)` / `EXIT=1`**。8 条 = **5 条行为锁**（`U1（纯函数）` · `U1（没有第三个参数 ⇒ handler 自己问 connection）` · `U2（★ 适配回归锁：已认证请求照常服务）` · `W1（两条路由同判）` · `W1 对照（★ 适配回归锁：面板 200）`）＋ **3 条连带红**（`批 R · Rr8` / `批 T · Tr7` / `批 X · X5` 都断言「既有判据全绿」，前面红了它们必红）。★ 第一次红相尝试在 `批 J · U6` 之后卡住被 kill（无汇总行），本轮已按同一配方跑完整并留档。
+- **新增 2 条适配回归锁**（净 +2，总数 `1814 = 1812 + 2`）：导出路由「handler 只有两个参数 ＋ 已认证 cookie ⇒ 200」与面板路由「`connection` 缺席 ⇒ 503」；另改写 6 条受影响的既有判据（U1 纯函数 / U1 无 peer / U1 请求期纵深 / U2 对照 / W1 同判 / W1 对照），条数不变。
+- **真机复验（2026-12-08 重启后）**：`curl http://127.0.0.1:63365/team-link/panel` ⇒ **401 `unauthorized`**（裁决来自 `connection.admit`：这次没有浏览器 cookie），而不是 0.6.2 的 503；`GET /team-link/export?session=nope` ⇒ 同样 401。**401 与 503 的差别就是这次修复的判据**：前者「问到了结论，拒绝」，后者「根本没问出结论」。
+
+**交付评审（advisor，type=code）驱动的小修**（评审结论 `VERDICT: PASS`、无 🔴）：
+
+- 🟡 档头写死的字节读数（`59206 / 58263`）已过时 ⇒ 改成**指针**（指向合规档 §六 逐档表 ＋ as-of 2026-12-08 = 65,202），不再在注释里复述会漂的数。
+- 🟡 测试夹具里 `lateConnection` 参数与 `provideConnection` 句柄是 0.6.2 之前的死件（挂载门已不等 `connection`）⇒ 一并删除，并把两处仍描述「成对门」的注释改成现机制。
+- 🔵 拆分时留下的死导入 `import { open } from "node:fs/promises"`（本档零使用）⇒ 删除，档头「宿主导入 1 条」的失真说法同批改准（Rr3 的 8 条集合读数不变，该说明符仍由入口持有）。
+- 🔵 老宿主兜底分支曾把 `null` 也当放行（与 `admit` 分支 fail-closed 的口径不一致）⇒ 收成「**只有 `undefined` 算放行**」，`null` 与其它非 401/403 值一律 503；判据 U1 扩了这两支（同一 `check()`，总数不变）。
+- 🔵 `admit` 在本代是**同步**返回；若某代改成 async，现在会被 `then` 判定显式识别为 thenable ⇒ 503（fail-closed），并在注释里写明「那一步要改的是 `await` 路径」，不再静默失效。
+
+#### 残余声明（如实）
+
+- **浏览器侧 200 未由代理直接取证**：代理手里没有浏览器 cookie，只能证明「没有 cookie 时回 401」。面板是否真的显示出数据，以用户 GUI 眼视为准（这条已按评审建议**裁定为「GUI 眼视即验收」**，待用户回执）。
+- **合规档逐档字节表本轮全表重测**：`lib/read-surface.js` 长了 3,428 字节（注释与三层裁决），全表按 2026-12-08 实测重写；`lib/index.js` 仍是 **262,115**（未超 262,144，余量 29 字节）。
+
 ## 0.6.2 — 2026-11-19（适配：DSH 0.2.2-rc.5 —— 两处 P1 断裂 ＋ 清单 engines.dsh）
 
 **一句话**：宿主 0.2.2 候选期删掉了本插件依赖的两个宿主方法，0.6.1 在 0.2.2-rc.5 上因此**丢了两条 HTTP 读路由**并**读不出 agent-team 名册**；本版把两处都迁到宿主的新契约上，并把兼容性闸门的判定源显式写进清单。
