@@ -21,7 +21,8 @@
     "docs"
   ],
   "scripts": {
-    "test": "node host-half.test.mjs && node client-half.test.mjs"
+    "test": "node host-half.test.mjs && node client-half.test.mjs",
+    "test:adaptation": "node test/adaptation-030.test.mjs"
   },
   "engines": {
     "node": ">=22",

@@ -5581,3 +5581,11 @@ EXIT: 0（全绿）
 
 1. **`stateOf` 仍有本批文件面之外的调用点**：`lib/team-session-creation.js:512/:565/:583` 读 `modelSelection` / `permissions` 投影仍用 `stateOf`（不是 FR-3 的两档）⇒ 0.3.0 上**建队 / 复读会话**时仍可能各打一条 deprecated warn。FR-3 两档内 `stateOf` 只作为 `projectionValue` 的最后兜底分支出现。
 2. **真机读数未取**：A6（stderr 无 `disabling profile plugin row` ＋ 两条路由 401/200）、A7（深链快照进上下文）、A8（资源行读数期间无 `is deprecated`）需 0.3.0-rc.1 运行环境（源码树自建 profile 或桌面升级），按需求档 §七 留待用户批准后执行。
+
+### 六、收口修复轮（2026-12-13 · tokenUsage wire 形状 —— 独立复核发现）
+
+- **缺陷**：FR-3 换代读面落地后，`tokenUsage` 消费点仍读 `usage?.totals` —— 但宿主 wire view（`getProjections`/`snapshot` 的 `values.tokenUsage`）**就是四桶对象本身**（`packages/llm/token-meter/src/usage-projection.ts:143` `view: state => state.totals`），没有 `{ totals }` 外壳（`{ totals, last }` 是 `stateOf` 原始状态的形状）⇒ 在**两代宿主**上（helper 优先 `snapshot`/`getProjections`）资源行「累计」与 `readSessionUsage.totalTokens` 都会静默退化为「未知」/`undefined`。原夹具恰好镜像了 `stateOf` 形状，A3 因此全绿 —— 需求档 §六 风险表第三行「夹具与宿主真实形状偏差 ⇒ 套件绿但真机红」的实测案例。
+- **修前必红（独立复核读数，与第三节同配方不同发现）**：以宿主真身 wire 形状驱动 `renderResourceLine` / `readSessionUsage` ⇒ `累计 ≈未知`、`totalTokens` 为 `undefined`（EXIT=1）。
+- **修后全绿**：消费点改 `sumTokenTotals(usage?.totals ?? usage)`（`lib/sections.js` 资源行与 `readSessionUsage` 两处；壳在就剥、不在就是本体）；`stateOf` 兜底分支回归读数：`{ totals, last }` 形状下累计仍 ≈1.5K（EXIT=0）；夹具改镜像 wire 真身形状并加「累计 ≈1.5K」回归锁（A3 内）；定向断言 7/7、EXIT=0。
+- **连带同批**：`lib/sections.js` 36,091 → **36,818 B**（合规档 §六 同批同步；入口档 `lib/index.js` = 261,392 B 未动，Rr7 的「最大单档」判据不受影响）；设计档 P3 的「值形状等价成立」按逐键事实改写；`sections.js` 内 task-18 的旧读数注释同步刷新。
+- **顺带发现（另案，不在本批修）**：① `subagentCatalog` 的 wire 条目**无 `activity` 字段**（`catalog.ts:90-105`）⇒ 名册状态格恒 inactive —— 名册本身是**恢复**（旧 `stateOf` 返回分块原始状态、从来不是数组，成员行从未真正读到过）；② `lib/team-session-creation.js:512/:565/:583` 仍直呼 `stateOf`（即 §五 残余 1，其中 `permissions.currentValue` 只有 wire view 才有 —— 收敛后该读面才会真正生效）。

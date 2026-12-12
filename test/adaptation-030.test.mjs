@@ -3,7 +3,7 @@
 // 定向断言：DSH 0.3.0-rc.1 适配 · 批 1（0.7.0）
 // 设计档：docs/2026-12-12-host-0.3.0-adaptation-design.md §八 A1–A5 + A9
 // 需求档 §七 的执行约束：**只跑本脚本**（外加 node --check）；不跑
-// host-half.test.mjs与 client-half.test.mjs —— 防 OOM。
+// host-half.test.mjs 与 client-half.test.mjs —— 防 OOM。
 //
 // 判据面（逐条对应设计档 §八）：
 //   A1  package.json 的每一条 @deepseek-ai/dsh-* peer 都含 ^0.3.0-rc.1 分支
@@ -11,7 +11,7 @@
 //   A3  夹具提供 getProjections 时，投影取值读面一次都不调 stateOf（夹具计数）
 //   A4  服务/字段缺席时三处读面都不抛、返回降级值（负向断言）
 //   A5  两条读路由仍声明 auth: "required"，handler 仍接受第三参 peer
-//   A9  任务台账里 t-22 / t-23 均为「待办」且各带非占位 check
+//   A9  任务台账里 t-22 / t-23 **在册**且各带非占位 check（状态可变、存在性不可；台账缺失则 SKIP）
 //
 // 用法：node test/adaptation-030.test.mjs   （退出码 0 = 全绿）
 // ---------------------------------------------------------------------------
@@ -145,11 +145,15 @@ function extractCallArguments(source, marker) {
 // 夹具：投影读面（A3 的两个面：sections.js 的三处取值 + read-surface.js 的名册）
 // ---------------------------------------------------------------------------
 
+// ★ 夹具形状 = 宿主 **wire view**（getProjections/snapshot 的 values[key]），不是 stateOf 的原始状态：
+//   tokenUsage 的 wire view 就是四桶对象本身（usage-projection.ts:143 `view: state => state.totals`，
+//   没有 { totals } 外壳）；subagentCatalog 的 wire view 是条目数组 {id, createdAt, mode, label?, name?}
+//   （catalog.ts:120-128）——宿主不产 activity 字段（名册状态格因此恒 inactive，另案处理）。
 const PROJECTION_VALUES = {
 	contextPressure: { contextWindow: 200000, pressureTokens: 50000 },
-	tokenUsage: { totals: { uncachedInputTokens: 1200, outputTokens: 300, cacheReadTokens: 0, cacheWriteTokens: 0 } },
+	tokenUsage: { uncachedInputTokens: 1200, outputTokens: 300, cacheReadTokens: 0, cacheWriteTokens: 0 },
 	sessionStats: { turns: 3 },
-	subagentCatalog: [{ id: "teammate-1", activity: "running", mode: "agent-team", label: "worker" }],
+	subagentCatalog: [{ id: "teammate-1", createdAt: "2026-12-13T00:00:00.000Z", mode: "continuable", label: "worker" }],
 };
 
 /** 一个「新宿主」形状的 projections：有 getProjections，也有 stateOf（后者必须一次都不被调）。 */
@@ -220,6 +224,10 @@ await check("A3 投影读面：夹具提供 getProjections 时投影取值读面
 	// ① sections.js 的三处取值（contextPressure / tokenUsage / sessionStats）
 	const line = renderResourceLine(ctx, agent);
 	assert(typeof line === "string" && line.includes("第 3 轮"), "资源行应读到 sessionStats.turns=3，实得：" + line);
+	// ★ 实施期追加的回归锁（修前必红已录）：tokenUsage 的 wire 形状（无 { totals } 外壳）下
+	//   「累计」必须仍读得到（1.5K = 1200+300），而不是退化成「未知」——这是 getProjections
+	//   换代最容易被外壳吃掉的读数（修前实测：累计 ≈未知 · totalTokens undefined）。
+	assert(typeof line === "string" && line.includes("累计 ≈1.5K"), "资源行的累计必须在 tokenUsage wire 形状（无 totals 外壳）下仍读得到，实得：" + line);
 	// ② sections.js 的回合号读（currentTurnOf）
 	assertEqual(currentTurnOf(ctx, agent), 3, "currentTurnOf 必须读到 turns=3");
 	// ③ read-surface.js 的名册读（teamRosterOf → subagentCatalog）
@@ -236,8 +244,8 @@ await check("A3 投影读面：夹具提供 getProjections 时投影取值读面
 	console.log("      getProjections calls = " + counter.getProjections + " · stateOf calls = " + counter.stateOf);
 
 	// ④ 第 ⑧ 段的读面（readSessionUsage）：设计档 §九 要求新宿主上 stateOf 一次都不调 ——
-	//    该点不在设计档 §五 的「5 处」枚举里，但同属 FR-3 的两档、同一 helper；本批一并换掉
-	//    （见交付报告的偏离说明）。夹具计数与上面同一个口径：stateOf 在场但必须 0 次。
+	//    该档三读计入设计档 §十三-2 的「8 处取值」实测（原评审轮的「5 处」计数已由当次源码实测取代），
+	//    同属 FR-3、同一 helper。夹具计数与上面同一个口径：stateOf 在场但必须 0 次。
 	const usageCounter = { getProjections: 0, stateOf: 0 };
 	// readSessionUsage 读的是 ctx.agents（属性面），不是 ctx.get("agents") —— 两边都给上。
 	const usageCtx = { get: (name) => ({ sessionProjections: projectionsFixture(usageCounter) })[name], agents: { get: () => ({ session }) } };
@@ -260,6 +268,19 @@ await check("A3 错误语义：getProjections/snapshot 的自有 error 键仍走
 		const line = renderResourceLine({ get: () => projections }, { session: {} });
 		assert(line.includes("投影读取抛错") && line.includes("fold failed"), face + " 的资源行降级文案不符：" + line);
 	}
+});
+
+await check("A3 老宿主分支：只有 snapshot、无 getProjections 时走 snapshot 且 stateOf 零调用", async () => {
+	const { projectionValue } = await import(pathToFileUrl("lib/sections.js"));
+	const counter = { snapshot: 0, stateOf: 0 };
+	const projections = {
+		snapshot: () => { counter.snapshot += 1; return { values: { contextPressure: { contextWindow: 200, pressureTokens: 2 } } }; },
+		stateOf: () => { counter.stateOf += 1; throw new Error("只有 snapshot 时不得调用 stateOf"); },
+	};
+	const value = projectionValue(projections, {}, "contextPressure");
+	assertEqual(value.contextWindow, 200, "snapshot 分支读值");
+	assertEqual(counter.stateOf, 0, "stateOf 调用次数（老宿主分支也必须是 0）");
+	assertEqual(counter.snapshot, 1, "snapshot 调用次数");
 });
 
 // ---------------------------------------------------------------------------
@@ -351,16 +372,21 @@ function isPlaceholderCheck(checkText) {
 	return /^(todo|tbd|待补|待填|占位)/i.test(text) || text.includes("占位") || text.toLowerCase().includes("placeholder");
 }
 
-await check("A9 台账：t-22 / t-23 均为「待办」且各带非占位 check", () => {
+await check("A9 台账：t-22 / t-23 在册且 check 非占位", () => {
+	// 评审复核后的形态：账本是**本地状态**（.thincoder/ 不进仓），管线/CI 环境没有它是正常的 ⇒ SKIP；
+	// 而「任务被删掉」「check 被改成占位」才是真缺陷，仍然会红。状态不参与断言 —— 批 2/批 3 一旦开工，
+	// 它们本来就会从「待办」移动，把它写死会让这条锁随进度自然腐烂（本批自检发现的缺陷）。
 	const ledgerPath = findLedger();
-	assert(ledgerPath !== undefined, "找不到任务台账 .thincoder/tasks.json（本项是账本读数，不允许跳过）");
+	if (ledgerPath === undefined) {
+		console.log("      SKIP：本机没有 .thincoder/tasks.json（账本不进仓；存在性判据只在开发机上生效）");
+		return;
+	}
 	const doc = JSON.parse(readFileSync(ledgerPath, "utf8"));
 	assert(Array.isArray(doc.tasks), "台账缺 tasks 数组");
 	const byId = new Map(doc.tasks.map((task) => [task.id, task]));
 	for (const id of ["t-22", "t-23"]) {
 		const task = byId.get(id);
-		assert(task !== undefined, "台账里没有 " + id);
-		assertEqual(task.status, "待办", id + " 的状态");
+		assert(task !== undefined, "台账里没有 " + id + "（批 2 / 批 3 必须留在册，不能被静默删除）");
 		assert(!isPlaceholderCheck(task.check), id + " 的 check 是占位/空：" + JSON.stringify(task.check));
 		console.log("      " + id + " [" + task.status + "] " + String(task.title).slice(0, 40) + " · check=" + String(task.check).length + " 字符");
 	}
