@@ -5581,4 +5581,3 @@ EXIT: 0（全绿）
 
 1. **`stateOf` 仍有本批文件面之外的调用点**：`lib/team-session-creation.js:512/:565/:583` 读 `modelSelection` / `permissions` 投影仍用 `stateOf`（不是 FR-3 的两档）⇒ 0.3.0 上**建队 / 复读会话**时仍可能各打一条 deprecated warn。FR-3 两档内 `stateOf` 只作为 `projectionValue` 的最后兜底分支出现。
 2. **真机读数未取**：A6（stderr 无 `disabling profile plugin row` ＋ 两条路由 401/200）、A7（深链快照进上下文）、A8（资源行读数期间无 `is deprecated`）需 0.3.0-rc.1 运行环境（源码树自建 profile 或桌面升级），按需求档 §七 留待用户批准后执行。
-

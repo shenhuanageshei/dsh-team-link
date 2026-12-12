@@ -21,7 +21,7 @@
 **验证（定向实测）**：
 
 - **修前必红**：`node test/adaptation-030.test.mjs` ⇒ `PASS 2 / 7 · FAIL 5`、退出码 1；A1（peer 分支）/ A2（prepare 4 参）/ A3（仍调 stateOf）/ A3 错误语义（helper 缺席）/ A4（route helper 缺席）红，A5 与 A9 绿。该红相用最终版脚本对 `git archive HEAD` 的基线源码实测。
-- **修后全绿**：同一脚本 ⇒ `PASS 7 / 7 · FAIL 0`、退出码 0；新增两条实施期行为锁分别覆盖 `snapshot.error` 与 `peer=null`。
+- **修后全绿**：同一脚本 ⇒ `PASS 7 / 7 · FAIL 0`、退出码 0；实施期行为覆盖新增 `snapshot.error`，并把 A5 扩到 `peer=null`。
 - **语法检查**：`node --check` 覆盖本批修改的 `lib/index.js` / `lib/sections.js` / `lib/read-surface.js` / `host-half.test.mjs` / `test/adaptation-030.test.mjs`，均退出码 0。
 - **A9 台账**：`task_list` rev=103 实读，t-22 / t-23 均为「待办」且 check 非空；Node 脚本另读同一台账文件核对。
 
