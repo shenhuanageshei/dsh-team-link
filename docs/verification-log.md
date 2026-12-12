@@ -5487,3 +5487,98 @@ assertion total: 1803 (failed: 0)
 - 浏览器侧 200 未由代理直接取证（代理没有浏览器 cookie）；按交付评审建议**裁定「GUI 眼视即验收」**。★ **用户回执（2026-12-09 13:46）**：面板已正常显示数据（用户原话「面板出来了，已经重启过了」）；同一时刻本轮进程 `StartTime = 2026/12/9 13:42:14`，晚于 0.6.3 提交（`c4f6d35`，2026-12-08 11:00:20）⇒ 内存里加载的就是 0.6.3 本体。代理侧同时刻复探：`GET /team-link/panel` ⇒ **401**（无 cookie）、`GET /nope-zzz` ⇒ **404**。
 - **交付评审（advisor, type=code）**：`VERDICT: PASS`、无 🔴；3 🟡 ＋ 3 🔵 的处置 —— 档头字节读数改指针、删除死夹具 `lateConnection`/`provideConnection`、删除 dead import `node:fs/promises`、老宿主分支收成「只有 `undefined` 放行」、`admit` 的同步契约写进注释并加 thenable 兜底；第六条「证据各缺一半」由本轮的红相重跑 ＋ 上述 GUI 眼视裁定处置。
 - 合规档逐档字节表按本轮实测全表重写（`lib/read-surface.js` 65,202；`lib/index.js` 仍 262,115）。
+
+## 2026-12-13 DSH 0.3.0-rc.1 适配复核（批 1 · 0.7.0）
+
+> **事实源**：`D:\workspace\deepseek-harness`，`git describe --tags` = **dsh-v0.3.0-rc.1**（HEAD `bb6cdc3826`）；本轮对该树**只做只读检索**（grep / sed 读，未跑 pnpm / 构建）。基线仍为 `dsh-v0.2.2-rc.5`。
+> **本机桌面实跑版本仍是 0.2.2-rc.5**（需求档 §七 用户确认）⇒ 真机读数（设计档 A6/A7/A8）**本批不执行**，登记为「待用户批准」；本节只给源码级读数与定向断言（夹具）读数，**不把夹具绿写成真机绿**。
+> **口径**：凡标「宿主相对路径:行」的都是 `D:\workspace\deepseek-harness` 内的相对路径；行号是 as-of 2026-12-13 的读数，宿主换代后按符号名重取。
+
+### 一、换代复核清单（AGENTS.md §四 点名的六条 ＋ 本轮新增三条）
+
+| # | 面 | 宿主相对路径:行（0.3.0-rc.1 读数） | 结论 |
+| --- | --- | --- | --- |
+| 1 | peer / engines 兼容性闸门 | `packages/boot/app-boot/src/plugin-compatibility.ts:58-60`（engines.dsh 先在、命中即**只看它**）· `:62-75`（无 engines 才逐条判 `@deepseek-ai/dsh-*` peer）· `packages/boot/app-boot/src/compatibility-preflight.ts:105`（调用）`:115`（`row.disabled = true`） | **闸门不是「先看 peer」**：本包自 0.6.2 起声明 `engines.dsh: ">=0.2.0-rc.1"`，`semver.satisfies("0.3.0-rc.1", ">=0.2.0-rc.1", { includePrerelease: true })` 成立 ⇒ 0.6.3 在 0.3.0-rc.1 上**本来也不会**被这条闸门拒载。设计档 P1 把闸门写成「逐条判 peer」，与源码不符（它是 **engines-first**）；peer 区间因此是 **npm 面**（以及无 `engines.dsh` 插件的回退），本批仍按 FR-1 补齐 0.3.0 分支（无副作用，且让 peer 声明继续为真）。 |
+| 2 | `connection` 服务读面 | `packages/client/connection/src/rpc-host.ts:78`（`super(ctx, 'connection')`）· `:117`（`admit(request): PeerAdmission`）· `packages/client/connection/src/rpc.ts:117-123`（`PeerAdmission` = `{ peer }` 或 `{ rejection: 401 \| 403 \| 503 }`） | `admit` **仍在**，返回形状与本插件的判据兼容。**`requestRejection` 已从源码移除**（`packages/client/connection/src` 全树零命中）；宿主树里的 `lib/` 是 `.gitignore:8` 忽略的**过期构建**（`packages/client/connection/lib/index.js:586/:592` 仍有它）⇒ **复核必须以 src 为准，不得拿 lib 当证据**。对本插件无行为影响：0.3.0 的 handler 必得 `peer`，走不到兜底支；真走到时 `admit` 仍在。 |
+| 3 | `WebRoute` 的准入面 | `packages/host/webserver/src/index.ts:95`（策略闭集 `anonymous \| required \| deny`）· `:117-124`（`WebAdmission` / `WebRoute.handler(req, res, peer?)` / `auth?: WebAuthenticationRule`，默认 `required`）· `:781`（`auth ?? 'required'`）· `:784-794`（`authorize()` → `ctx.bail(this, 'webserver/authorize', …)`；`required` 且无 peer ⇒ 503（`:790`）；无监听者 ⇒ 503（`:789`））· `:643`（`await responder.handler(req, res, admission.peer)`） | **0.3.0 起平台真的做准入**并把 `peer` 作第三参交进 handler ⇒ 设计档 FR-4 / D9 的「peer 在场即视为已准入」成立。0.2.2-rc.5 没有这一面（旧读数见 2026-11-19 / 2026-12-08 两节），两代并存的正确形状就是本批的 handler 顺序。 |
+| 4 | `systemPrompt` 动态上下文面 | `packages/core/system-prompt/src/index.ts:585-603`（getContextOrder/context）· `:234-243`（order 表现为 100/110/115/120/200/210/220，130 未占） | `systemPrompt.context()` 与外部贡献方裸常量 `order=130` 仍合法；不能再把 order 表说成旧三键闭集。 |
+| 5 | `agent/pre-step` 事件面 | `packages/core/agent/src/runtime-types.ts:351`（`'agent/pre-step'` 载荷 = `{ agent, messages, turn, step, signal, modelSelection }`）· 发射点 `packages/core/agent/src/model-selection.ts:162` | 事件名与载荷形状**未变**；**载荷自带 `modelSelection`** ⇒ FR-2 的 route 有正源，不需要二次探测 agent 状态。 |
+| 6 | `agentTeams` 读面 | `packages/team/agent-team/src/index.ts:61`（`super(ctx, 'agentTeams')`）· `:94`（`isEnabled(caller: Agent): boolean`）；`tryMembership` / `listMembers` 在源码里仍**零命中** | 0.6.2 起的判据（`isEnabled` ＋ `subagentCatalog` 投影）**继续成立**；名册范围仍是运行根的**直接**子代理。 |
+| 7 | `sessionReferenceResolver.prepare` 签名（本轮新增） | 0.3.0：`packages/context/session-reference/src/index.ts:326-333`（`prepare(agent, content, references, route, signal?)`，route = `Readonly<Pick<LlmCallConfig, 'provider' \| 'model'>>`）· `referenceBudget(route, signal)` 在 `:388`、解构在 `:390`；0.2.2-rc.5：`git show dsh-v0.2.2-rc.5:packages/context/session-reference/src/index.ts` 的 `:310` 起**同形 5 参** | 5 参签名**在两代都成立** ⇒ FR-2 修好之后一份代码两代都对；0.6.3 之前只传 4 参（`signal` 落进 route 位）是**存量缺陷**，正是 P2 描述的静默降级。 |
+| 8 | `sessionProjections` 读面（本轮新增） | `packages/session/session-projection/src/index.ts:497`（`stateOf(...) is deprecated; read handle.stateOf(...) or the owning domain service`）· `:561`（`getProjections(subject, keys?)`）· `:586-589`（`snapshot` 已转发 `getProjections` 并标 deprecated） | 热读应换成 `getProjections`。**等价性**：本插件读的四个 key 都是 wire 单元 —— `tokenUsage`（`packages/llm/token-meter/src/usage-projection.ts:143`）、`contextPressure`（同文件 `:202`）、`sessionStats`（`packages/session/session-stats/src/projection.ts:193`）、`subagentCatalog`（`packages/subagent/subagent/src/catalog.ts:139`）⇒ `projectionValue` 从 `getProjections` 取到的值与从 `stateOf` 取到的同形状。 |
+| 9 | `WebRoute.auth` 声明（本轮新增） | 同第 3 行：`packages/host/webserver/src/index.ts:122-124` | 本插件两条路由已经声明 `auth: "required"` 并接受第三参 `peer`（`lib/read-surface.js` 两处）⇒ **在新宿主上是第一道门，不是装饰**；FR-4 只把「peer 在场」这一事实提前，声明面与响应体一字未动。 |
+
+### 二、定向断言读数（本批唯一执行的验证；命令均无管道取退出码）
+
+**脚本**：`test/adaptation-030.test.mjs`（A1–A5 ＋ A9；设计档 §八）。**只跑它**，不跑 `host-half.test.mjs` 与 `client-half.test.mjs`（需求档 §七 用户约束）。
+
+**修复前（必红）**——最终版脚本对 `git archive HEAD lib package.json` 的基线源码运行（临时目录为真实文件、零 junction；台账只读）：
+```
+$ TEAM_LINK_TASKS_LEDGER=<主仓台账> node <临时目录>/test/adaptation-030.test.mjs
+FAIL A1 peer 区间：每条 @deepseek-ai/dsh-* peer 都含 ^0.3.0-rc.1 分支（且 cordis 未动） — 以下 peer 缺 ^0.3.0-rc.1 分支：@deepseek-ai/dsh-api-session-controller => ^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1；@deepseek-ai/dsh-api-workspace-controller => ^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1；@deepseek-ai/dsh-client-locale => ^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1；@deepseek-ai/dsh-client-ui-conversation => ^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1；@deepseek-ai/dsh-client-ui-workspace => ^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1；@deepseek-ai/dsh-session-reference => ^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1；@deepseek-ai/dsh-tools => ^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1
+      prepare 实参 = [agent | target.content | target.references | signal]
+FAIL A2 深链 prepare：调用点恰 5 个实参且第 4 个是 route — prepare 实参个数（宿主签名 prepare(agent, content, references, route, signal?)）：期望 5，实得 4
+FAIL A3 投影读面：夹具提供 getProjections 时投影取值读面一次都不调 stateOf — 资源行应读到 sessionStats.turns=3，实得：[team-link 会话资源] 不可读（投影读取抛错：A3：getProjections 在场时不得调用 stateOf）
+FAIL A3 错误语义：getProjections/snapshot 的自有 error 键仍走旧 stateOf 的抛错降级 — getProjections 必须重新抛出 snapshot.error，不能把失败投影当正常读数
+FAIL A4 缺席降级：projections / connection / modelSelection 缺位时三处都不抛 — 源码里找不到函数声明 referenceRouteOf
+PASS A5 路由：auth/第三参声明不变，peer 优先且 null/undefined 都不绕过准入
+      t-22 [待办] 批 2 · 0.8.0 团队面板迁移到宿主 sessionPanelActivi · check=164 字符
+      t-23 [待办] 批 3 · 与宿主原生 session_send_message / list_ · check=101 字符
+      台账：D:\workspace\dsh-plugins\dsh-team-link\.thincoder\tasks.json（rev=103）
+PASS A9 台账：t-22 / t-23 均为「待办」且各带非占位 check
+
+定向断言（A1–A5 + A9）：PASS 2 / 7 · FAIL 5
+EXIT: 1（有红项）
+```
+
+**修复后（全绿）**——同一最终版脚本在工作树运行：
+```
+$ node test/adaptation-030.test.mjs
+dsh-* peers = 7（@deepseek-ai/dsh-api-session-controller, @deepseek-ai/dsh-api-workspace-controller, @deepseek-ai/dsh-client-locale, @deepseek-ai/dsh-client-ui-conversation, @deepseek-ai/dsh-client-ui-workspace, @deepseek-ai/dsh-session-reference, @deepseek-ai/dsh-tools）
+PASS A1 peer 区间：每条 @deepseek-ai/dsh-* peer 都含 ^0.3.0-rc.1 分支（且 cordis 未动）
+      prepare 实参 = [agent | target.content | target.references | route | signal]
+PASS A2 深链 prepare：调用点恰 5 个实参且第 4 个是 route
+      getProjections calls = 5 · stateOf calls = 0
+      readSessionUsage：getProjections=3 · stateOf=0
+PASS A3 投影读面：夹具提供 getProjections 时投影取值读面一次都不调 stateOf
+PASS A3 错误语义：getProjections/snapshot 的自有 error 键仍走旧 stateOf 的抛错降级
+PASS A4 缺席降级：projections / connection / modelSelection 缺位时三处都不抛
+PASS A5 路由：auth/第三参声明不变，peer 优先且 null/undefined 都不绕过准入
+      t-22 [待办] 批 2 · 0.8.0 团队面板迁移到宿主 sessionPanelActivi · check=164 字符
+      t-23 [待办] 批 3 · 与宿主原生 session_send_message / list_ · check=101 字符
+      台账：D:\workspace\dsh-plugins\dsh-team-link\.thincoder\tasks.json（rev=103）
+PASS A9 台账：t-22 / t-23 均为「待办」且各带非占位 check
+
+定向断言（A1–A5 + A9）：PASS 7 / 7 · FAIL 0
+EXIT: 0（全绿）
+```
+**读数的边界（如实）**：
+- A5 在修复前即为绿：0.6.3 的 admissionRejection 已正确处理 null/undefined；最终行为判据继续锁住新 handler 不得让 null peer 绕过兜底。
+- A3 红相停在第 ① 支（资源行）；第 ④ 支（`readSessionUsage`，本批一并换掉）在修复前形状下同因必红 —— 它的修复前实现是 `sections.js` 的三连 `projections.stateOf(...)`，属**源码读数**，不是独立实测。
+- 全量套件（`host-half.test.mjs` / `client-half.test.mjs`）与真机读数（A6/A7/A8）**本批未执行**（需求档 §七 用户约束：不重启、不跑全量、不触发 OOM）。
+- **终态脚本 7 条**：A3 错误语义锁证明 snapshot.error 不会被当成正常读数；A5 行为锁证明 undefined/null peer 都不能绕过准入。红相为 PASS 2/7、FAIL 5，绿相为 PASS 7/7、FAIL 0。
+
+### 三、本批改动面（逐条对设计档 §五）
+
+| FR | 落点 | 改了什么 |
+| --- | --- | --- |
+| FR-1 | `package.json` | 7 条 `@deepseek-ai/dsh-*` peer 各追加 `\|\| ^0.3.0-rc.1`（保留 0.1.x / 0.2.x 分支）；`@deepseek-ai/cordis` **未动**（`^4.0.1`）。原设计写「8 条 dsh peer」，实施复核实测 **7 条 dsh-\* ＋ cordis = 8 条 peerDependencies**（计数口径差异，见交付报告）。 |
+| FR-2 | `lib/index.js` | `registerDeepLinks` 解构加 `modelSelection`；新增 `referenceRouteOf(modelSelection)`（非空 provider+model ⇒ `{provider, model}`，否则 `null`，绝不抛）；`null` ⇒ 该条消息跳过引用准备并留一行 warn（消息原样，设计档 D8）；非 `null` ⇒ `prepare(agent, content, references, route, signal)` 5 参。 |
+| FR-3 | `lib/sections.js` ＋ `lib/read-surface.js` | 新增 `projectionValue(projections, session, key)`（`getProjections` → `snapshot` → `stateOf`）与 `hasProjectionReads(projections)`；本批 **8 处取值 + 4 处能力探测**全部换用；各点既有 try/catch 保留（fail-open）；`getProjections` / `snapshot` 的自有 `error` 键由 `projectionSnapshotValue` **重新抛出**，保留旧 `stateOf` 的「投影读取抛错」可见降级。第 ⑧ 段 `readSessionUsage` 的三读也包含在这 8 处内。 |
+| FR-4 | `lib/read-surface.js` | 两条路由 handler 改为「`peer` 为 `undefined` **或 `null`** 才走 `admissionRejection`（→ `connection.admit` / `requestRejection` 兜底）」；纠正 `auth` / `WebRoute` 的过时注释（0.3.0 平台**读** `auth` 并准入，0.2.2-rc.5 不读）；路由路径、响应体、`auth: "required"` 声明未动。 |
+| FR-5 | 本节 | 九条宿主 API 面逐条给路径与结论 ＋ 两次定向断言读数。 |
+| FR-7 | `CHANGELOG.md` / `README.md` / `package.json` | 0.7.0 条目；「宿主版本支持」加 0.3.0-rc.1 行；`version` = 0.7.0。 |
+| FR-8 | `test/adaptation-030.test.mjs` | A1–A5 ＋ A9 六条设计断言 ＋ A3 错误语义行为锁（共 7 条）；A5 原位扩成 peer/null/undefined 行为锁，自带 PASS/FAIL 与退出码。 |
+
+**夹具改动（逐条说明，NF-6 / FR-7）**：`host-half.test.mjs` 只对齐宿主形状两处 —— ① `agent/pre-step` 的 resolver 桩改收 `(agent, content, references, route, signal)` 并记录 route/signal（旧桩 4 参，会把本批的修复判成「参数没传」）；② `ctx_waterfall` 默认注入确定的 `modelSelection={provider, model}`（宿主契约每步都带它；不注入则新夹具会让深链按「无 route ⇒ 跳过」走，测不到 5 参路径）。既有断言语义不删不改；**本轮未执行该全量套件**。
+
+### 四、字节与合规面（本批的连带约束）
+
+- **商城口径「单文件 ≤ 262,144 字节」**：`host-half` 的 **Rr1** 逐档实数字节、**Rr7** 把合规档 §六 的「最大单档字节」与本档实测判等 ⇒ 两者必须在同一批里同改。终态实测（`fs.statSync` / `Buffer.length`，工作树）：**`lib/index.js` = 261,392 B**（余量 **752 B**）、`lib/read-surface.js` = 67,853 B、`lib/sections.js` = 36,091 B；0.6.3 时入口档是 262,115。FR-2 的净增由入口档内注释压缩抵掉，`docs/2026-10-15-store-compliance.md` §六 的「最大单档字节 = 261,392」与本读数**同批同步**（Rr7 因此保持一致）。
+- **口径**：以上是**工作树字节**（CRLF 计入），与合规档 §六 的读数口径相同；若发布/打包换成 LF，读数会不同，届时两处仍须同改。
+
+### 五、残余（如实）
+
+1. **`stateOf` 仍有本批文件面之外的调用点**：`lib/team-session-creation.js:512/:565/:583` 读 `modelSelection` / `permissions` 投影仍用 `stateOf`（不是 FR-3 的两档）⇒ 0.3.0 上**建队 / 复读会话**时仍可能各打一条 deprecated warn。FR-3 两档内 `stateOf` 只作为 `projectionValue` 的最后兜底分支出现。
+2. **真机读数未取**：A6（stderr 无 `disabling profile plugin row` ＋ 两条路由 401/200）、A7（深链快照进上下文）、A8（资源行读数期间无 `is deprecated`）需 0.3.0-rc.1 运行环境（源码树自建 profile 或桌面升级），按需求档 §七 留待用户批准后执行。
+

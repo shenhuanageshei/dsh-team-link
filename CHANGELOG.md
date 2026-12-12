@@ -4,6 +4,32 @@
 
 格式：每个版本按 **修了什么 → 为什么 → 怎么验证** 组织。凡涉及行为修复的条目都附**变异验证**证据（修复前必红 / 修复后全绿），这是本仓库的验收文化。
 
+## 0.7.0 — 2026-12-13（DSH 0.3.0-rc.1 向前适配 ＋ 深链快照 route 修复）
+
+**一句话**：包声明面覆盖 DSH 0.3.0-rc.1；资源行、第⑧段与 agent-team 名册改走 `getProjections`，两条读路由在新宿主由 `auth` 先准入、旧宿主继续走 `connection` 兜底；同时修掉自 0.2.2-rc.5 起深链把 `AbortSignal` 错传到 `route` 位、导致快照不注入的存量缺陷。**0.3.0 真机与两套全量测试本轮未跑，不宣称真机通过。**
+
+**修了什么**：
+
+- **深链 5 参**（`lib/index.js`）：从 `agent/pre-step` payload 的 `modelSelection` 显式取 `{provider, model}`，调用 `prepare(agent, content, references, route, signal)`；缺有效 route 时跳过引用准备、保留原消息并留一行 warn，绝不塞假 route。
+- **投影能力探测**（`lib/sections.js` / `lib/read-surface.js`）：依次走 `getProjections` → `snapshot` → `stateOf`，覆盖本批 8 处取值与 4 处能力探测。`getProjections`/`snapshot` 的自有 `error` 键会重新抛出，保留旧 `stateOf` 的「投影读取抛错」可见降级。
+- **路由两代同源**（`lib/read-surface.js`）：0.3.0 的 `auth: "required"` 是第一道门，已准入 `peer` 不再二次裁决；`peer` 为 `undefined` **或 `null`** 时继续问 `connection`，问不出结论仍 fail-closed 503。
+- **包元数据**：实测 7 条 `@deepseek-ai/dsh-*` peer 全部叠加 `^0.3.0-rc.1`；`@deepseek-ai/cordis` 不动。★ **事实纠正**：宿主在 `engines.dsh` 在场时只读 engines、忽略 peer（`plugin-compatibility.ts:55-80`），现有 `>=0.2.0-rc.1` 本就覆盖 0.3.0；因此 peer 叠加不是一次「整包拒载」修复。
+- **商城字节门**：本批新增注释压缩后 `lib/index.js` 实测 **261,392 B**（≤262,144）；合规档 §六 同批更新。
+
+**夹具改动（只对齐宿主形状）**：`host-half.test.mjs` 的 `ctx_waterfall` 默认给 `agent/pre-step` 提供确定的 `modelSelection={provider,model}`；resolver 桩改收 `(agent, content, references, route, signal)` 并记录 route/signal。既有断言语义不删不改；本轮未执行该全量套件。
+
+**验证（定向实测）**：
+
+- **修前必红**：`node test/adaptation-030.test.mjs` ⇒ `PASS 2 / 7 · FAIL 5`、退出码 1；A1（peer 分支）/ A2（prepare 4 参）/ A3（仍调 stateOf）/ A3 错误语义（helper 缺席）/ A4（route helper 缺席）红，A5 与 A9 绿。该红相用最终版脚本对 `git archive HEAD` 的基线源码实测。
+- **修后全绿**：同一脚本 ⇒ `PASS 7 / 7 · FAIL 0`、退出码 0；新增两条实施期行为锁分别覆盖 `snapshot.error` 与 `peer=null`。
+- **语法检查**：`node --check` 覆盖本批修改的 `lib/index.js` / `lib/sections.js` / `lib/read-surface.js` / `host-half.test.mjs` / `test/adaptation-030.test.mjs`，均退出码 0。
+- **A9 台账**：`task_list` rev=103 实读，t-22 / t-23 均为「待办」且 check 非空；Node 脚本另读同一台账文件核对。
+
+#### 残余声明（如实）
+
+- 按需求档 §七，本轮**不重启 DSH、不跑 `host-half.test.mjs` / `client-half.test.mjs`、不构建上游源码树**。A6/A7/A8（0.3.0 启动与路由 / 深链快照 / 无 deprecated warn）及 React 19 客户端眼视全部待用户批准后补验。
+- `team-session-creation.js` 的建队继承读面仍有旧 `stateOf` 调用；本批承诺的「不再刷 deprecated」只覆盖资源行、第⑧段与 agent-team 名册四个读面，不扩大成全插件零命中。
+
 ## 0.6.3 — 2026-12-08（真机纠正：读路由准入由 handler 自己问 `connection.admit`）
 
 **一句话**：0.6.2 把「谁能读这两条路由」的判断建在一个**不存在的前提**上——它以为宿主会在 handler 之前完成准入、并把 `peer` 当第三参数交进来；实测 0.2.2-rc.5 的 `WebRoute` 只有 `handler(req, res)`、连 `auth` 字段都没有，于是**面板与导出两条路由对任何请求都回 503**（真机症状：团队面板显示「⚠ 面板数据不可用：面板路由返回 HTTP 503」）。本版让 handler 自己向 `connection` 服务要这次裁决，并按「新宿主 → 老宿主 → 都没有」三层顺序兜住。

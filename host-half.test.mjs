@@ -1231,9 +1231,9 @@ function setup({
 	const prepared = [];
 	let failWith = null;
 	const resolver = {
-		async prepare(agent, content, references, signal) {
+		async prepare(agent, content, references, route, signal) {
 			if (failWith !== null) throw failWith;
-			prepared.push({ references });
+			prepared.push({ references, route, signal });
 			return {
 				content,
 				additionalContext: omitContext ? undefined : { id: "injected-1", role: "user", source: { kind: "session-reference" }, content: [{ type: "text", text: contextText }] },
@@ -16823,5 +16823,8 @@ process.exit(failures === 0 ? 0 : 1);
 
 /** Drive the agent/pre-step waterfall the way the loop does. */
 async function ctx_waterfall(ctx, payload) {
-	return ctx.waterfall({}, "agent/pre-step", payload, () => Promise.resolve({ kind: "enter", messages: [...payload.messages] }));
+	// 宿主 runtime-types.ts 的 agent/pre-step 契约：每步都携带本步 modelSelection。
+	// 夹具默认给一组确定值；专门测缺席/畸形 route 的调用方仍可显式覆盖。
+	const request = { ...payload, modelSelection: payload.modelSelection ?? { provider: "stub-provider", model: "stub-model" } };
+	return ctx.waterfall({}, "agent/pre-step", request, () => Promise.resolve({ kind: "enter", messages: [...request.messages] }));
 }

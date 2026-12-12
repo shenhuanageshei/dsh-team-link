@@ -5,7 +5,7 @@
 > 原名 `dsh-session-link-pro`（0.2.4 及之前），**GitHub 仓库已于 2026-09-18 改名为 `dsh-team-link`**（旧地址由 GitHub 自动重定向）。历史会话日志里的旧工具名 `session_link_pro_*` 与消息 id 前缀 `slp-` 保持原样——它们是取证链，不做回写。
 
 [![tests](https://img.shields.io/badge/tests-1814%20%2B%20310%20assertions-brightgreen)](#十测试)
-[![version](https://img.shields.io/badge/version-0.6.3-blue)](CHANGELOG.md)
+[![version](https://img.shields.io/badge/version-0.7.0-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](#license)
 
 Fork 自 [PwnKY/dsh-session-link](https://github.com/PwnKY/dsh-session-link)——深链复制、`/s/<id>` 打开器与深链上下文注入保留自上游；本仓库在其上长出了完整的多会话协作层。
@@ -1269,7 +1269,8 @@ settings **从一开始就已在场**时同理：命名空间若还是空的，�
 | 版本面 | 状态 | 建议 |
 | --- | --- | --- |
 | **Node.js** | ✅ **本版实测通过**：`>=22`（真机只验过宿主自带的 Node **v24.14.1**） | 用 **Node 22 及以上**（更低的下限我们没验过，见下面那句） |
-| **DSH 0.2.2-rc.5** | ✅ **本版实测通过**（2026-12-08 真机：0.2.2-rc.5 桌面版加载成功 · 12 个 `team_link_*` 工具在场 · `team_link_status` 实调返回完整状态卡 · 两条读路由在**没有浏览器 cookie 时回 401**（裁决来自 `connection.admit`），而不是 0.6.2 的 503） | 用 **0.6.3** 及以后 |
+| **DSH 0.3.0-rc.1** | ⚠️ **0.7.0 源码适配完成，真机待验**：7 条 dsh peer 已叠加 0.3.0 分支；深链 route / 投影读面 / 路由 auth 的定向断言 7/7 通过。启动、深链快照、两条路由与 React 19 客户端尚未在 0.3.0 真机复验 | 用 **0.7.0**；不要把定向绿读成真机绿 |
+| **DSH 0.2.2-rc.5** | ✅ **0.6.3 真机实测通过**（2026-12-08 真机：0.2.2-rc.5 桌面版加载成功 · 12 个 `team_link_*` 工具在场 · `team_link_status` 实调返回完整状态卡 · 两条读路由在**没有浏览器 cookie 时回 401**（裁决来自 `connection.admit`），而不是 0.6.2 的 503）。0.7.0 保留旧宿主兜底；本批定向断言通过，全量复验待跑 | 用 **0.7.0**；需已真机验证的严格基线可暂留 **0.6.3** |
 | DSH 0.2.0-rc.1 – 0.2.2-rc.1 | ⚠️ 装得上（`engines.dsh` 区间覆盖它们），但本版**只**在 0.2.2-rc.5 上实测；这些宿主没有 `connection.admit` 时本版回退到 `requestRejection`（更老的 0.2.1 形状） | 用 **0.6.3**；出现异常先回 **0.6.1** |
 | 0.1.0-rc.6 – 0.1.7-rc.x | ❌ **本版会被兼容性闸门拒装**：0.6.2 起包自己声明 `engines.dsh: ">=0.2.0-rc.1"`，宿主的闸门**只**看这一条（peer 区间不再参与判定） | 老宿主请用 **0.6.1**（最后一批声明 `^0.1.x` peer 分支的版本） |
 
@@ -1416,9 +1417,9 @@ node client-half.test.mjs   # 浏览器半边：卡片渲染 / 降级路径 / �
 
 完整变更史见 **[CHANGELOG.md](CHANGELOG.md)**——0.3.1 → 0.6.0 逐版条目，每版按「修了什么 → 为什么 → 怎么验证」组织，行为修复都附**变异验证**证据（修复前必红 / 修复后全绿）。
 
-> **本次发布（0.6.3，2026-12-08）**：**读路由准入的真机纠正** —— 0.6.2 的前提判断错了：它以为宿主自 0.2.2-rc.2 起「由平台在 handler 之前完成准入，并把 `peer` 当第三参数交进来」。实测 `@deepseek-ai/dsh-host-webserver@0.2.2-rc.5` 的 `WebRoute` 是 `handler: (req, res) => void | Promise<void>`、**没有 `auth` 字段**（`src/index.ts:52-57`；调用点 `lib/index.js:471` 就是 `responder.handler(req, res)`），而 `connection` 服务里 `requestRejection` **也还在**（`dsh-client-connection/lib/index.js:737`，正是 `admit` 的一层薄包装）⇒ 0.6.2 的两条读路由拿不到 `peer`、恒回 **503**（真机症状：「⚠ 面板数据不可用：面板路由返回 HTTP 503」）。0.6.3 把裁决做成三层：`peer` 直给 → `connection.admit(req)`（rc.5 的真实形状）→ `requestRejection(req)`（老宿主兜底）→ 三层都问不到才 503。**适配回归锁 2 条新增**（handler 只有两个参数时：已认证 ⇒ 200；`connection` 缺席 ⇒ 503）。**双套件实测**：host **1814** (failed: 0)、client **310** (failed: 0)。上一版 0.6.2 的内容见下一条。
+> **上一版（0.6.3，2026-12-08）**：**读路由准入的真机纠正** —— 0.6.2 的前提判断错了：它以为宿主自 0.2.2-rc.2 起「由平台在 handler 之前完成准入，并把 `peer` 当第三参数交进来」。实测 `@deepseek-ai/dsh-host-webserver@0.2.2-rc.5` 的 `WebRoute` 是 `handler: (req, res) => void | Promise<void>`、**没有 `auth` 字段**（`src/index.ts:52-57`；调用点 `lib/index.js:471` 就是 `responder.handler(req, res)`），而 `connection` 服务里 `requestRejection` **也还在**（`dsh-client-connection/lib/index.js:737`，正是 `admit` 的一层薄包装）⇒ 0.6.2 的两条读路由拿不到 `peer`、恒回 **503**（真机症状：「⚠ 面板数据不可用：面板路由返回 HTTP 503」）。0.6.3 把裁决做成三层：`peer` 直给 → `connection.admit(req)`（rc.5 的真实形状）→ `requestRejection(req)`（老宿主兜底）→ 三层都问不到才 503。**适配回归锁 2 条新增**（handler 只有两个参数时：已认证 ⇒ 200；`connection` 缺席 ⇒ 503）。**双套件实测**：host **1814** (failed: 0)、client **310** (failed: 0)。上一版 0.6.2 的内容见下一条。
 
-**最近一次发布：0.6.3（2026-12-08，真机纠正：读路由准入改由 handler 自己问 `connection.admit(req)` —— 0.6.2 假设的「平台准入 ＋ peer 第三参数」在 0.2.2-rc.5 上并不存在，两条读路由因此恒 503；双套件实测 host 1814 / client 310 全绿）**——（上一版 **0.6.2（2026-11-19，适配：agent-team 名册读面迁到 `isEnabled` ＋ `subagentCatalog` 投影；清单补 `engines.dsh`；★ 该版对**读路由准入**的前提判断有误，纠正见本轮 0.6.3）**；再上一版 **0.6.1（2026-11-07，补丁：测试债收口 t-5/t-11/t-13 ＋ 批 AA 的 ensure 实时改写纠正；双套件实测 host 1814 / client 310 全绿）**；再上一版 **0.6.0（2026-11-06，换届生命周期收官：整队换届 · 复读合并 · 提醒移交 · 读面区分 · 合规收口）**；再上一版 **0.5.2（2026-10-10，热修：重启后真机复验抓到的三处）**；再上一版 **0.5.1（2026-10-10，发布收口：让**既有团队**也吃到自治那套 ＋ 判读行自证口径）**；再上一版 **0.5.0（2026-10-10，发布收口：团队自治三批 + 一次真机修复）**；**0.4.2（2026-09-29，发布时一次性收口 3 个「未发布」条目：DSH 0.2.0-rc.1 preset pin 换代 `standingKeyFor` → `acquireScope` · preset 租约释放 · 客户端团队面板可读性重设计）**——（上一版 **0.4.1（2026-09-29，发布时一次性收口 10 个「未发布」条目：DSH 0.2.0-rc.1 兼容性闸门 · 部署接线改 `link:` · 策略持久化自持化 · C 批客户端团队面板与形态可视化 · 六轮代码评审/分歧审计修复）**；再上一版 **0.4.0（2026-09-27，发布时一次性收口「团队任务台账」＋「可观测批：读窗扩展 · 团队状态卡 · 台账收件视图/派生回执」＋「形态批：团队形态 · agent-team 档 · teammate 交卷提示」＋三轮分歧/收尾修复轮）** 见下）——**加固与恢复**（导出路由接入平台信任栅栏 · 恢复能力加宽 · 侧栏「会话工具」入口 · 深链聚焦修复）· **§10.2.8 `/team_session` 三条真机缺陷修订**（输入文法 · 结果可见性 · 确认框边界）· **§10.2.8.9 / §10.2.8.10 四项裁定**（默认团队名带日期 · 现任失联则释放并认领 · 调用方回执通道 4 · 无任务也投最小唤醒）。**逐轮红相/绿相读数与真机取证**见 [`docs/verification-log.md`](docs/verification-log.md)。
+**最近一次发布：0.7.0（2026-12-13，DSH 0.3.0-rc.1 向前适配 + 深链快照 5 参修复；定向断言 7/7；0.3.0 真机与两套全量测试待验）**。上一版 **0.6.3（2026-12-08）** 的读路由准入真机纠正见上一条；完整历史与逐版验证口径见 [CHANGELOG.md](CHANGELOG.md)。
 ---
 
 ## Credits
