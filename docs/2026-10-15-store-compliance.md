@@ -74,7 +74,7 @@
 ## 六、达标状态（原「未达标项」；批 R 收口后逐条改准）
 
 **商城口径**：单文件 **≤ 262,144 字节**（自动审查上限）。
-**最大单档字节 = 261,392**（`lib/index.js`；**现行值 = 2026-12-13 0.7.0 适配后全表重测**，工作树 `Buffer.length`；仍 < 262,144，余量 **752 字节**。本轮深链 5 参与 route helper 落地，同时压缩入口注释；其余变动档为 `read-surface.js` 67,853、`sections.js` 36,818（0.7.0 收口轮：tokenUsage 双形状修复 ＋727 B，同批同步），另把既有 `ledger.js` / `shared.js` 各 1 B 的换行读数漂移同步进表。）
+**最大单档字节 = 261,392**（`lib/index.js`；**现行值 = 2026-12-13 0.7.0 适配后全表重测**，工作树 `Buffer.length`；仍 < 262,144，余量 **752 字节**。本轮深链 5 参与 route helper 落地，同时压缩入口注释；其余变动档为 `read-surface.js` 67,853、`sections.js` 37,063（0.7.0 收口轮：tokenUsage 双形状修复 ＋727 B ＋ 评审 🔵#4 的 error 形状守卫 ＋245 B，同批同步；2026-12-13 会诊 digest 复核发现本行曾停在 36,818，已按实测改准），另把既有 `ledger.js` / `shared.js` 各 1 B 的换行读数漂移同步进表。）
 **历史（0.6.2 / 0.6.3）：最大单档字节 = 262,115**（`lib/index.js`；**历史时点 = 2026-11-19 0.6.2 适配后重测**，与判据 `Rr1` 的**同一读数**；as-of 链：批 R 收口时点为 **254,802** → 批 Q 修复轮后 **254,947**（4 处描述文案更正）→ 批 S 后 **261,760**（批量动作的入口路由 / 参数 / 描述 ＋ 批量执行面的装配缝）→ 批 S 分歧修复轮后 **261,720**（新增守卫全部下沉 `lib/rotation.js`，入口档以三处注释压缩抵掉参数传递，净 −40 B）→ 批 U 后 **261,834**（看门狗 update / mute / 失联降级三条运维口令的装配缝与描述）→ 批 V 后 **261,905**（换届确认框归一器接入 `askDialog` 的 import/调用点 ＋ 「发起前自检」整段迁到 `lib/shared.js` 的 `ROTATION_SELF_CHECK_TEXT`，入口只留标识符）→ 批 W 后 **262,118**（换届移交 auto 看门狗 / 非现任零投递的装配缝 ＋ 状态卡 120s 预算与耗时读数；**余量 26 字节**）→ 批 X 后 **262,118**（只改域档 `lib/rotation.js`，入口**一个字节未变**）→ 0.6.2 适配后 **262,115**（`exportGateRejection` 改名 `admissionRejection` ＋ 删掉 connection 前置条件的那几行注释，净 −3 B）→ 0.6.3（2026-12-08 读路由准入纠正）后**仍是 262,115**（本轮只动域档 `lib/read-surface.js`，入口**一个字节未变**）；仍 **< 262,144**，余量 **29 字节**）。
 
 | # | 商城口径 | 现状 | 判据 / 说明 |
@@ -98,7 +98,7 @@
 | `lib/watchdog-helpers.js` | 60,951 | `lib/team-session-command.js` | 52,038 |
 | `lib/watchdog.js` | 56,790 | `lib/team-registration.js` | 50,609 |
 | `lib/policy-store.js` | 39,329 | `lib/forensics.js` | 32,980 |
-| `lib/ledger.js` | 32,670 | `lib/sections.js` | 36,818 |
+| `lib/ledger.js` | 32,670 | `lib/sections.js` | 37,063 |
 | `lib/shared.js` | 32,494 | `lib/team-ledger-tools.js` | 22,742 |
 | `lib/sections-lifecycle.js` | 19,126 | `lib/block.js` | 14,609 |
 | `lib/client.js`（浏览器半边） | 156,665 | — | — |

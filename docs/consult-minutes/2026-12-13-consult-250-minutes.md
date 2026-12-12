@@ -8,22 +8,29 @@
 
 ## §0 摘要（结论先行）
 
-1. **未收到任何可用回复**：job 停止时仍处 running，digest 未落地 ⇒ 本条会诊对交付**零采纳**。
-2. **但它产生了意外副作用**：同一时间窗内，交付 worktree 出现第二个写入方（提交 `62b83fb`，改了设计档、
-   `host-half.test.mjs`、合规档与三份 lib 注释）。派发回执已明示本部署**无法保证只读**。详见设计档 §十五。
-3. **净结果**：副作用**经逐条复核后保留**（内容与源码事实一致）；会诊本身的问题由父侧用「定向断言 + 两轮评审」替代回答。
+1. **digest 于 01:1x 补投**：3 / 5 回复（2 失败：gemini 账号验证 / minimax 429 限额）。其中两个"回复"
+   实际是**在交付 worktree 里直接实施**（deepseek-flash 与 kimi 都自述改了文件/提交）——这正是 §十五 记录的写入方。
+2. **有效意见（deepseek-flash）三条，逐条复核**：① 入口档 00:37 曾到 263,358 B（超 262,144）——**已由实施方在提交前压缩回
+   261,392 B**，复核成立但已消解；② 夹具 `ctx_waterfall` 缺 `modelSelection` 会让全量套件假红——**实施方已补**（见 `cdbfe6b` 的
+   `host-half.test.mjs` 改动）；③ 文档计数 8 vs 7、9 vs 12、以及 `team-session-creation.js` 三处未收敛的 `stateOf`——
+   **已全部在 `ae184be`/`62b83fb`/`4302fb9` 与 CHANGELOG 残余声明里改正/写明**。
+3. **净结果**：会诊对交付的净贡献 = 一条**真缺陷**（`tokenUsage` wire 形状断层，见设计档 §十六）＋ 一次
+   **文档字节漂移**的发现（`sections.js` 36,818 实为 37,063，本轮已改准）。
 
 ## §1 原始层（如实）
 
 - 派发回执原文要点：「权限面如实（A30-10）：本部署无法保证只读（平台面无法收窄）」。
-- 停止回执：`{"stopped":2,"abandoned":1}`。
-- 未收到任何 model 的正文回复；无 digest 文件落盘（`$DSH_HOME/.thincoder/jobs/consult-6689c7568f2b4700.txt` 不存在）。
+- digest：`[consult #250 stopped — 3 of 5 replied (2 failed) before stop]`，effective 3/5，`requiresReport:false`。
+- 逐条：**[1] gemini-4-neon-high failed**（账号验证 / `User location is not supported`）；**[2] MiniMax-M4 failed**（429 用量上限）；
+  **[3] deepseek-flash ok**（自述停手，给出并发证据与三条风险）；**[4] kimi-k3.1-pro ok**（自述已完成 0.7.0 实现并提交）；**[5] glm-5.3 无回复**。
 
 ## §2 处置（逐条）
 
 | 来源 | 处置 |
 |---|---|
-| 5 个模型的意见 | **pending**（未交付，无可处置） |
+| [1] gemini / [2] minimax | **failed**（账号验证 / 429 限额；无意见可处置） |
+| [3] deepseek-flash 三条风险 | **adopted**：①已消解（提交前压缩回 261,392）②已由实施方修 ③已在文档改准；其"只留一个写者"的建议即 D10 |
+| [4] kimi 的"已完成并提交" | **adopted（作为事实陈述）**：它正是 62b83fb 的作者之一；其"t-21 check 的 8 应为 7"已改（rev 106） |
 | 副作用提交 `62b83fb`（5 文件，docs 为主） | **adopted**：逐条复核与源码事实一致（engines-first 口径、A5 行为断言、A9 时点注、mermaid/FR-8 排版），保留 |
 | 副作用：`host-half.test.mjs` 夹具改动 | **adopted（有条件）**：形状对齐宿主 5 参 + `modelSelection` 注入，属必要夹具演进；**本轮未执行该套件**，风险登记在余留项 |
 | 副作用：`lib/*.js` 注释改写 | **adopted**：纯注释，不改变行为；已由 `node --check` 与定向断言覆盖 |
