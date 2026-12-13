@@ -2138,13 +2138,13 @@ check("§八 3 / §6.3 四类来源逐条对号: 待办段 = 换届(等我确认
 check("§6.3 文案逐字: 「等你确认的换届：<team>/<role>（继任者 <id 后 8 位>）」—— 继任者只留**后 8 位**（session-next-abcdef12 ⇒ abcdef12），完整 id 留在悬停卡里",
 	actTexts(actTodosItems).indexOf("等你确认的换届：alpha/coordinator（继任者 abcdef12）") !== -1
 		&& JSON.stringify(actTodosItems[0].details?.description ?? []).indexOf("session-next-abcdef12") !== -1);
-check("§6.3 文案逐字: 「<team>：<摘要>（<相对时间>）」—— 收件那一类带团队与相对时间；摘要超长时按码点截断并**标注**省略了多少（只改显示）",
+check("§6.3 文案逐字: 「<team>：<摘要>（<相对时间>）」—— 收件那一类带团队与相对时间；摘要**不由客户端二次截断**（§九「已接受偏离 #4」：服务端已截到 80 码点并标注省略数，客户端原样显示）",
 	actTexts(actTodosItems).indexOf("alpha：请复核 §3 的行号（5分钟）") !== -1
 		&& (() => {
-			const long = JSON.parse(JSON.stringify(actPayload));
-			long.inbox.rows[0].text = "长".repeat(60);
-			const item = actItemsOf("todos", long).find((entry) => entry.id.indexOf(":inbox:") !== -1);
-			return item !== undefined && item.text.indexOf("长".repeat(40) + "…（已省略 20 字符）") !== -1;
+			const serverShaped = JSON.parse(JSON.stringify(actPayload));
+			serverShaped.inbox.rows[0].text = "长".repeat(80) + "…（已省略 20 字符）";
+			const item = actItemsOf("todos", serverShaped).find((entry) => entry.id.indexOf(":inbox:") !== -1);
+			return item !== undefined && item.text.indexOf("长".repeat(80) + "…（已省略 20 字符）") !== -1;
 		})());
 check("§6.3 文案逐字: 「<team> 看门狗 → <target 后 8 位>：已到期」—— 未到期的注册**不**打扰（§6.3 只收「已过 expiresAt」那一条），别人的看门狗也不进我的待办",
 	actTexts(actTodosItems).indexOf("alpha 看门狗 → 1234abcd：已到期") !== -1
@@ -2176,10 +2176,10 @@ check("§八 3 边界②：名册 n=0 且 m>0 ⇒ **0 项**（宿主对空段连
 		return actItemsOf("roster", quiet).length === 0;
 	})());
 const actRosterItems = actItemsOf("roster", actPayload);
-check("§八 3 / §6.4 名册: 汇总放**第一行**（「<n> 人需关注（另 <m> 人在跑/空闲）」）、只列有问题的（等你确认 ⇒ attention），n/m 与载荷对得上（1 条待确认、3 位在位成员 ⇒ 另 2 人）",
+check("§八 3 / §6.4 名册: 汇总作为该段的一项（「<n> 人需关注（另 <m> 人在跑/空闲）」；位置由宿主 status 分组决定，见 §6.4 的位置登记 ⇒ 排异常项之后）、只列有问题的（等你确认 ⇒ attention），n/m 与载荷对得上（1 条待确认、3 位在位成员 ⇒ 另 2 人）",
 	actRosterItems.length === 2 && actRosterItems[0].id === "team-link-roster:summary"
 		&& actRosterItems[0].text === "1 人需关注（另 2 人在跑/空闲）"
-		&& actRosterItems[1].status === "attention" && actRosterItems[1].text === "alpha/coordinator：等你确认换届（继任者 abcdef12）"
+		&& actRosterItems[1].status === "attention" && actRosterItems[1].text === "alpha/coordinator：等你确认换届（现任 " + "session-me".slice(-8) + "，继任者 abcdef12）"
 		&& JSON.stringify(actRosterItems[1].details?.description ?? []).indexOf("session-me") !== -1);
 check("§6.4 名册项把**完整会话 id** 放进悬停卡（行内只有 8 位）：details 里同时有现任与继任者的完整 id",
 	(() => {
@@ -2386,6 +2386,132 @@ windowStub.fetch = undefined;
 documentStub.visibilityState = "visible";
 delete documentStub.addEventListener;
 delete documentStub.removeEventListener;
+
+// ===========================================================================
+// 分歧审计修复轮（批 2a · 2026-12-13）：7 处代码/夹具问题的回归夹具。
+// 每条断言名以审计编号开头；红相＝对应实现/夹具回退。
+// ===========================================================================
+
+// --- 审计 #2（🟡）：§八 第 4 条必须有**真跑**，不能只喂合成 error --------------------
+/** 真跑一次取数：window.fetch 换成给定实现 ⇒ makePanelFeed 走真 panelFetchState 链路；
+ *  返回落定后的 state（表已释放、假定时器已还原 —— 不留 15 秒真定时器）。 */
+async function actRealFetchState(fetchImpl) {
+	const timers = actFakeTimers();
+	windowStub.fetch = fetchImpl;
+	const feed = actT.makePanelFeed("session-audit-fetch");
+	const release = feed.subscribe(() => {});
+	await settle();
+	await settle();
+	const state = feed.getState();
+	release();
+	timers.stop();
+	windowStub.fetch = undefined;
+	return state;
+}
+/** 两段各自映射一次；任何抛出都收进 thrown（断言要证明「不抛」）。 */
+function actFailedOf(state) {
+	let thrown = null;
+	let todos;
+	let roster;
+	try {
+		todos = actT.panelFeedItems("todos", state, "session-audit-fetch", tZh, actNow);
+		roster = actT.panelFeedItems("roster", state, "session-audit-fetch", tZh, actNow);
+	} catch (error) { thrown = error; }
+	return { thrown, todos, roster };
+}
+const actAuditFetchCases = [
+	{ label: "fetch 抛异常", impl: () => { throw new Error("network down"); }, needle: "network down" },
+	{ label: "HTTP 503", impl: () => Promise.resolve({ status: 503, ok: false, text: () => Promise.resolve("boom") }), needle: "HTTP 503" },
+	{ label: "响应体不是 JSON", impl: () => Promise.resolve({ status: 200, ok: true, text: () => Promise.resolve("not json") }), needle: "不是 JSON" }
+];
+for (const auditCase of actAuditFetchCases) {
+	const state = await actRealFetchState(auditCase.impl);
+	const run = actFailedOf(state);
+	check("审计 #2（§八 4 / §6.6）真跑「" + auditCase.label + "」: 两段各落**恰一条** failed 项、文案含原因（" + auditCase.needle + "）、且不抛进面板",
+		state.phase === "error"
+			&& run.thrown === null
+			&& run.todos.length === 1 && run.todos[0].status === "failed" && run.todos[0].text.indexOf("团队数据不可用：") === 0 && run.todos[0].text.indexOf(auditCase.needle) !== -1
+			&& run.roster.length === 1 && run.roster[0].status === "failed" && run.roster[0].text === run.todos[0].text);
+}
+
+// --- 审计 #11（🔵）：「客户端不重算」要有行为断言，不能只看源码字面量 --------------
+{
+	const noisy = JSON.parse(JSON.stringify(actPayload));
+	noisy.sessions = {
+		present: true,
+		// ★ 判读文本**只在** lines 里（§6.2：结构化 rows 不带判读），行的结构化字段照旧是「谁/什么状态」。
+		lines: ["- session-loud — verdict=异常", "- session-loud — 已静默 42 分钟"],
+		rows: [{ id: "session-loud", lines: ["- session-loud — ○ 空闲"] }],
+		tail: ["verdict=异常"],
+		page: null
+	};
+	const todoTexts = actTexts(actItemsOf("todos", noisy)).join("\n");
+	const rosterTexts = actTexts(actItemsOf("roster", noisy)).join("\n");
+	check("审计 #11（W2/W6 客户端只显示不重算）: 载荷 sessions 段里塞 verdict=异常 与 已静默 42 分钟 ⇒ 两段活动项文本里**不出现**这些文本（映射只认结构化行，不从活性/判读文本抠读数）",
+		JSON.stringify(noisy.sessions.rows).indexOf("verdict=") === -1
+			&& actItemsOf("todos", noisy).length === actTodosItems.length
+			&& todoTexts.indexOf("verdict=异常") === -1 && todoTexts.indexOf("已静默 42") === -1
+			&& rosterTexts.indexOf("verdict=异常") === -1 && rosterTexts.indexOf("已静默 42") === -1);
+}
+
+// --- 审计 #12（🔵）：边界② 必须断言 m > 0，否则「0 项」是 m=0 的平凡空段 ----------
+{
+	const quiet = JSON.parse(JSON.stringify(actPayload));
+	quiet.pending.rows = quiet.pending.rows.filter((row) => row.current !== "session-me");
+	const reachable = new Set(quiet.teams.roles.filter((row) => typeof row.current === "string" && row.current !== "").map((row) => row.current));
+	check("审计 #12（§八 3 边界②）: 该夹具里 m（teams.roles 的在位会话去重数）确实 > 0（现读 " + reachable.size + " 位），因此「名册 0 项」不是 m=0 的平凡空段",
+		reachable.size > 0 && actItemsOf("roster", quiet).length === 0);
+}
+
+// --- 审计 #4（🔵）§6.4：名册项文案必须含该成员会话 id 后 8 位 ---------------------
+{
+	const fixture = JSON.parse(JSON.stringify(actPayload));
+	const caller = "session-user-abcdef12";
+	fixture.pending.rows = [{ team: "alpha", role: "coordinator", current: caller, successor: "session-next-99999999", expiresAt: actNow + 600000 }];
+	const item = actItemsOf("roster", fixture, caller).find((entry) => entry.id.indexOf(":pending:") !== -1);
+	check("审计 #4（§6.4）: 名册项文案含**该成员会话 id 后 8 位**（现任 abcdef12）—— 行内只留 8 位、完整 id 只在悬停卡",
+		item !== undefined && item.text.indexOf("现任 abcdef12") !== -1
+			&& item.text.indexOf(caller) === -1
+			&& JSON.stringify(item.details?.description ?? []).indexOf(caller) !== -1);
+}
+
+// --- 审计 #13（🔵）§九 已接受偏离 #4：客户端不得二次截断收件摘要 -----------------
+{
+	const serverShaped = "长".repeat(80) + "…（已省略 20 字符）";
+	const fixture = JSON.parse(JSON.stringify(actPayload));
+	fixture.inbox.rows = [{ task: "t-13", team: "alpha", sender: "session-peer-1", time: actNow - 5 * 60000, text: serverShaped }];
+	const item = actItemsOf("todos", fixture).find((entry) => entry.id.indexOf(":inbox:") !== -1);
+	check("审计 #13（§九 已接受偏离 #4）: 载荷里 >80 码点的服务端摘要**原样**出现在活动项里 —— 客户端不二次截断（否则两处省略数对不上原文）",
+		item !== undefined && item.text.indexOf(serverShaped) !== -1
+			&& item.text.indexOf("…（已省略 60 字符）") === -1);
+}
+
+// --- 审计 #14（🔵）§九 已接受偏离 #3：inbox 不可用不得静默跳过 --------------------
+{
+	const fixture = JSON.parse(JSON.stringify(actPayload));
+	const reason = "本会话面读取失败（boom）—— 收件段不可用：不用空数据算读数";
+	fixture.inbox = { present: false, lines: [], rows: [], unavailable: { reason } };
+	let thrown = null;
+	let items = [];
+	try { items = actItemsOf("todos", fixture); } catch (error) { thrown = error; }
+	const notice = items.filter((entry) => entry.id === "team-link-todos:inbox:unavailable");
+	check("审计 #14（§九 已接受偏离 #3）: inbox.present === false ⇒ **不静默跳过**，落一条提示项（waiting / failed 皆可），文案含 unavailable.reason，且映射不抛",
+		thrown === null && notice.length === 1
+			&& (notice[0].status === "waiting" || notice[0].status === "failed")
+			&& notice[0].text.indexOf(reason) !== -1
+			&& !items.some((entry) => entry.id.indexOf(":inbox:t-9") !== -1));
+}
+
+// --- 审计 #1 配套（🔵）§6.4 位置登记：汇总项在宿主排序后恒为名册段最后一项 --------
+{
+	const ACT_HOST_STATUS_RANK = { attention: 0, running: 1, waiting: 2, done: 3, failed: 3, canceled: 3, inactive: 3 };
+	const ordered = actRosterItems.slice().sort((left, right) => ACT_HOST_STATUS_RANK[left.status] - ACT_HOST_STATUS_RANK[right.status]);
+	check("审计 #1 配套（§6.4 位置登记）: 名册汇总项（inactive）按宿主 status 分组（attention → running → waiting → 已结束）排序后**恒为名册段最后一项**；它不是靠伪造 attention 排前（原始数组首位只为活过 20 条截断）",
+		ordered.length === 2 && ordered[ordered.length - 1].id === "team-link-roster:summary"
+			&& actRosterItems[0].status === "inactive" && ordered[0].status === "attention"
+			&& actRosterItems[0].id === "team-link-roster:summary"
+			&& actRosterItems.filter((entry) => entry.id === "team-link-roster:summary").length === 1);
+}
 
 console.log("");
 if (failures === 0) console.log("ALL PASS");

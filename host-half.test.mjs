@@ -9865,7 +9865,7 @@ const pnUnreadRows = pnRows.filter((row) => pnRowHas(row, "未读"));
 const pnBudgetMark = pnEnv.query.surfaceReads.length;
 await pnCallOn(pnEnv, "?session=session-self");
 const pnBudgetReads = pnEnv.query.surfaceReads.length - pnBudgetMark;
-check("W7: 读窗内的行有真 verdict、窗口外的行**显示为未读**（两集合都不空、不相交，合起来正是全部会话面行）；且这一次渲染的**面读预算恰 13 次（会话池 12 ＋ 调用方自己 1）**（16 个会话面行 ⇒ 与工具面同一个 ≤12 的不变量）",
+check("W7: 读窗内的行有真 verdict、窗口外的行**显示为未读**（两集合都不空、不相交，合起来正是全部会话面行）；且这一次渲染的**面读预算恰 13 次（会话池 12 ＋ 调用方自己 1）**（16 个会话面行 ⇒ 会话池仍守 ≤12；面板另读调用方自己 1 次 ⇒ 本次 13）",
 	pnVerdictRows.length === 12 && pnUnreadRows.length === PN_ALL.length - 12 && pnVerdictRows.every((row) => !pnRowHas(row, "未读")) && pnUnreadRows.every((row) => !pnRowHas(row, "verdict=")) && pnBudgetReads === 13);
 check("W7: 未读行那句「未读」点名的是**本面板**的窗口（不借列表工具的措辞，也不给一个没读过的 verdict）",
 	pnUnreadRows.length > 0 && pnUnreadRows.every((row) => row.lines.some((line) => line.includes("未读") && line.includes("本面板"))));
