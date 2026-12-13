@@ -5845,7 +5845,7 @@ client-half：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`        
 
 | # | 状态 | 还缺什么 |
 | --- | --- | --- |
-| A7 | ⏳ | 需要一个**用户消息里贴 `dsh-session:<另一个会话 id>`** 的回合；我按 §五 的信标（`<referenced-sessions>` 块）看我自己的上下文有没有快照段 |
+| A7 | ⏳ | 需要一个**用户消息里贴 `dsh-session:<另一个会话 id>`** 的回合；我按 §五 的信标（`<referenced-sessions>` 块）看我自己的上下文有没有快照段。★ **代理三条自测路径已逐一排除**（都有读数）：① 子代理 prompt 不是 `source.kind === "user"`（`lib/index.js:1044` 的 `isDirectUserMessage`）；② 跨会话投递 `source.kind = "agent-message"`（`lib/messaging.js:795`）；③ 定时投递 `source: { kind: "schedule" }`（宿主 `@deepseek-ai/dsh-schedule/lib/index.js`）——三者都进不了那条钩子，所以这条**只能由人手输入**才能取证 |
 | A9 | ✅ 部分已取（§七.6）：①⑤⑥ 通过、⑦ 交互期零报错 | ②③④ 无回合未触发（明细见 §七.6） |
 
 #### 七.6 A9 · GUI 眼视（React 19 客户端）
