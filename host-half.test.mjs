@@ -7970,22 +7970,27 @@ check("U1 对照（有 peer ⇒ 服务）: 同一台 handler、同一条路由�
 
 // 挂载期不等 `connection`（0.6.2 起）：它的缺席/形状断层只许影响**请求期裁决**，
 // 绝不许让两条路由整体消失 —— 后者比降级更差（真机上就是「什么都没有」）。
+// ★ D7（2026-12-13）**同批改准本条的期望数**：写路由 POST /team-link/alerting 与两条读路由同一次
+// mount 注册（同一套准入），所以路由总数 2 → **3**；「两条读路由」这个判定对象本身一字未动。
 check("U2（★ 适配回归锁）: connection 服务**缺席**时两条读路由照样挂上，且不再为此打降级行（旧实现的挂载门在这里返回 no-connection ⇒ 零路由）",
 	(() => {
 		const env = setup({ sessions: [], omitConnection: true });
 		const warns = env.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
-		return env.routes.length === 2 && warns.length === 0 && env.tool("team_link_export") !== undefined;
+		return env.routes.length === 3 && warns.length === 0 && env.tool("team_link_export") !== undefined;
 	})());
 check("U2 对照: connection 是个空对象（两种裁决方法都没有）时同样照挂 —— 形状断层只让请求期回 503，不让路由消失",
 	(() => {
 		const env = setup({ sessions: [], connectionWithoutRejection: true });
 		const warns = env.log.lines.warn.filter((line) => line.includes("webServer service unavailable at activation"));
-		return env.routes.length === 2 && warns.length === 0;
+		// D7：2 → 3（写路由同一次 mount 注册；同一句 adapter 判据见上一条的注释）。
+		return env.routes.length === 3 && warns.length === 0;
 	})());
 check("U2 契约（路由形状）: 两条读路由都是 exact 路由、且都带上那句说明性声明 `auth: \"required\"`（0.2.2-rc.5 的 `WebRoute` 没有这个字段、平台不读它 —— 判据只钉「声明还在」，任何断言「平台据此准入」的说法都是假的，见 `__testing.admissionRejection` 的实现）",
 	(() => {
 		const env = setup({ sessions: [] });
-		return env.routes.length === 2 && env.routes.every((route) => route.auth === "required" && route.kind === "exact");
+		// D7：**全部三条**（两条读 + 一条写）都必须是 exact 且都声明 auth: "required" ——
+		// 写路由不是例外，它走的是同一道栅栏；计数 2 → 3。
+		return env.routes.length === 3 && env.routes.every((route) => route.auth === "required" && route.kind === "exact");
 	})());
 
 // 请求期纵深：路由挂着、但 `connection` 这个服务**不在**（或形状不认）⇒ 问不出任何结论
@@ -8794,7 +8799,7 @@ check("B/U11b 切回不探测: 切**回** sessions **不探测**宿主（回默�
 // 这是闭集锁必须跟着枚举走，**不是** set-mode 的语义变更（U8 的另一半钉住语义没动）。
 const smTool = mdEnv.tool("team_link_roster");
 check("B/宣传面=实现面: roster 的 action 闭集与描述都写上了第五个动词 set-mode，且参数面给出 mode / leadSessionId（★ 批 H 同批改写：闭集末位加第六个动词 delete）",
-	smTool.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete" && smTool.description.includes("set-mode") && smTool.parameters.properties.mode !== undefined && smTool.parameters.properties.leadSessionId !== undefined);
+	smTool.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete,alerting" && smTool.description.includes("set-mode") && smTool.description.includes("alerting") && smTool.parameters.properties.mode !== undefined && smTool.parameters.properties.leadSessionId !== undefined);
 
 
 
@@ -9759,7 +9764,7 @@ check("W1: 已准入的非 GET 请求照旧 405 + allow: GET（面板与导出�
 	pnPostPanel.status === 405 && String(pnPostPanel.headers.allow) === "GET");
 const pnNoRejEnv = pnSetup({ connectionWithoutRejection: true });
 check("W1（★ 适配回归锁）: 面板路由也不把 connection 当挂载前置条件 —— 该服务缺席 / 是个空对象时两条路由**照样在**（挂载期等它会让路由整体消失，那是比 503 更差的结局）",
-	pnRouteOf(pnEnv) !== undefined && pnNoConnEnv.routes.length === 2 && pnNoRejEnv.routes.length === 2);
+	pnRouteOf(pnEnv) !== undefined && pnNoConnEnv.routes.length === 3 && pnNoRejEnv.routes.length === 3);
 
 // --- W2：落点行与宿主**同源**（同一函数，不是各写一份字符串） -------------------
 const pnPlacement = pnCall.json === null || pnCall.json === undefined ? "" : String(pnCall.json.placementLine ?? "");
@@ -13168,9 +13173,11 @@ const h8DhTeamsText = (env) => JSON.stringify(env.ns.data.teams);
 const h8DhProbe = await h8DhEnvFor({ teams: [] });
 const h8DhRosterDef = h8DhRosterOf(h8DhProbe);
 check("批 H · U1 动作在枚举里（红相＝只改 execute 不改 enum ⇒ defineTool 的参数校验先把 delete 当非法值拒掉 ⇒ 红）: `action` 的 enum 逐字是六个值（五值原样、只追加 delete），参数说明与工具 description 也都写了它",
-	h8DhRosterDef.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete"
+	h8DhRosterDef.parameters.properties.action.enum.join(",") === "get,upsert-team,set-role,retire,set-mode,delete,alerting"
 		&& h8DhRosterDef.parameters.properties.action.description.includes("delete")
-		&& h8DhRosterDef.description.includes("delete"));
+		&& h8DhRosterDef.parameters.properties.action.description.includes("alerting")
+		&& h8DhRosterDef.description.includes("delete")
+		&& h8DhRosterDef.description.includes("alerting"));
 const h8DhUnknownOut = await rejects(h8DhRosterDef, { action: "delete", team: "dh-nope" }, execFor(h8DhProbe.senderAgent));
 check("批 H · U1 delete 是**已知动作**（同一红相的另一半）: 它走进删除分支并如实报「不在名册里」，而不是被参数校验当非法枚举值抛 ToolArgsError、也没有落到「操作失败：action 必须是 …」那句兜底",
 	typeof h8DhUnknownOut === "string" && h8DhUnknownOut.includes("不在名册里") && !h8DhUnknownOut.includes("action 必须是"));
@@ -17021,6 +17028,200 @@ check(`批 2a · 评审 🔵#4 收件窗口恒等锁（红相＝只改一侧：P
 		&& Number.isInteger(rsSurface.PANEL_INBOX_MESSAGES) && rsSurface.PANEL_INBOX_MESSAGES > 0
 		&& Number.isInteger(rsSurface.PANEL_INBOX_PREVIEW) && rsSurface.PANEL_INBOX_PREVIEW > 0);
 
+// ===========================================================================
+// D7（docs/2026-12-13-d7-member-activity-design.md §四 / §五）· 提醒设置的两个写面
+// ---------------------------------------------------------------------------
+// ① 工具面：`team_link_roster action=alerting`（get 读 / set 写；writer gate 原样）；
+// ② 写路由：`POST /team-link/alerting?session=<id>`（与两条读路由同一道准入；该队任一现任成员可写）。
+// 两个写面写的是**同一条**规则（`lib/read-surface.js` 的 normalizeAlertingPatch）——
+// 下面用同一批非法值分别打两处，要求**同一份拒绝原因**与**零写入**。
+// ===========================================================================
+const AL_WS = path.join(TEAM_TMP, "alerting-ws");
+const AL_TEAM = "alerting-team";
+const AL_DECISIONS = path.join(AL_WS, "team", AL_TEAM, "decisions.md");
+const alTeamRow = () => ({
+	name: AL_TEAM,
+	createdAt: 1700000000000,
+	workspace: AL_WS,
+	policy: { writer: "coordinator" },
+	roles: [
+		{ role: "coordinator", current: "session-self", pending: null, history: [{ session: "session-self", from: 1700000000000, until: null }] },
+		{ role: "worker", current: "session-worker-a", pending: null, history: [{ session: "session-worker-a", from: 1700000000000, until: null }] },
+	],
+});
+const alEnv = teamEnv({
+	teams: [alTeamRow()],
+	extraAgents: [
+		{ id: "session-worker-a", status: "idle" },
+		{ id: "session-outsider", status: "idle" },
+	],
+});
+await waitForChain(alEnv, 1);
+const alRoster = alEnv.tool("team_link_roster");
+const alRow = () => alEnv.ns.data.teams.find((row) => row.name === AL_TEAM);
+/** decisions.md 的当前正文（不存在 ⇒ 空串；与 tool 面同一读法）。 */
+const alDecisionsText = async () => {
+	try { return await readFile(AL_DECISIONS, "utf8"); } catch { return ""; }
+};
+
+// --- A1：get（默认值逐字段来自 policy.get() 的归一化结果） -------------------
+const alGet = String(await alRoster.execute({ action: "alerting", team: AL_TEAM }, execFor(alEnv.senderAgent)));
+check("D7 A1 action=alerting 的 get: 读的是归一化后的值（阈值 30 分钟 / 接近 80% / 间隔 0 / 静音 否 / 隐藏成员 无）＋ 一句话说明；且**不碰**任何写面（decisions.md 仍是空）"
+	+ (alGet.includes("失联阈值：30 分钟") ? "" : "（实测：" + show(alGet.slice(0, 200)) + "）"),
+	alGet.includes("团队 " + AL_TEAM + " 的提醒设置") && alGet.includes("失联阈值：30 分钟")
+		&& alGet.includes("接近比例：80%") && alGet.includes("提醒间隔：0 分钟")
+		&& alGet.includes("静音：否") && alGet.includes("隐藏成员：（无）") && alGet.includes("说明：")
+		&& (await alDecisionsText()) === "");
+const alGetAll = String(await alRoster.execute({ action: "alerting" }, execFor(alEnv.senderAgent)));
+check("D7 A2 action=alerting 省略 team ⇒ 逐队一行总览（每个团队的五个值）—— 与 get team 那一路读的是同一份 policy.get()",
+	alGetAll.includes("共 1 个团队") && alGetAll.includes("- " + AL_TEAM + "：阈值 30 分钟 · 接近 80% · 间隔 0 分钟 · 静音 否 · 隐藏成员 0 位"));
+
+// --- A3：set 往返 + 改前→改后 + 只改 alerting -------------------------------
+/** 角色面的**语义投影**（role / current / 版本史）：种子里是裸行、落笔后是 policy.get() 归一化后的行 ——
+ *  逐字节比较会把「归一化补齐的 rotationAt / recoveries」当成改动，这里只比这三个字段（真正该不变的那三件）。 */
+const alRolesNow = () => JSON.stringify(alRow().roles.map((entry) => ({ role: entry.role, current: entry.current, history: entry.history })));
+const alRolesBefore = alRolesNow();
+const alSetOut = String(await alRoster.execute({
+	action: "alerting",
+	team: AL_TEAM,
+	silentMinutes: 15,
+	nearRatio: 0.6,
+	remindEveryMinutes: 10,
+	muted: true,
+	hiddenMembers: ["session-worker-a"],
+}, execFor(alEnv.senderAgent)));
+check("D7 A3 set 成功文案逐字段写清「改前 → 改后」（阈值 / 接近比例 / 提醒间隔 / 静音 / 隐藏成员）"
+	+ (alSetOut.includes("已保存") ? "" : "（实测：" + show(alSetOut.slice(0, 240)) + "）"),
+	alSetOut.includes("已保存：团队 " + AL_TEAM + " 的提醒设置") && alSetOut.includes("阈值 30 → 15 分钟")
+		&& alSetOut.includes("接近比例 80% → 60%") && alSetOut.includes("提醒间隔 0 → 10 分钟")
+		&& alSetOut.includes("静音 否 → 是") && alSetOut.includes("隐藏成员 0 → 1 位")
+		&& alSetOut.includes("提醒设置留痕（恰好一行）"));
+check("D7 A4 set 只改 alerting: 角色 / 版本史逐字节不变、policy.writer 未动、其它顶层键未动（信任数据一个字未写）",
+	alRow().alerting.silentMinutes === 15 && alRow().alerting.nearRatio === 0.6 && alRow().alerting.remindEveryMinutes === 10
+		&& alRow().alerting.muted === true && JSON.stringify(alRow().alerting.hiddenMembers) === JSON.stringify(["session-worker-a"])
+		&& alRolesNow() === alRolesBefore && alRow().policy.writer === "coordinator"
+		&& JSON.stringify(alEnv.ns.data.pairs ?? []) === "[]");
+const alDecisionsAfterSet = await alDecisionsText();
+check("D7 A5 set 往 decisions.md 追加**恰好一行**，形状是 `alerting | <调用方> | <改前→改后>`（作者列由既有 append 写）",
+	alDecisionsAfterSet.trim().split("\n").length === 1
+		&& /^1 \| [^|]+ \| session-self \| alerting \| session-self \| 阈值 30 → 15 分钟/iu.test(alDecisionsAfterSet.trim()));
+
+// --- A6：非法值 ⇒ 逐条说明 + 零写入（settings 与 decisions.md 都不动） --------
+const alBadCases = [
+	{ args: { silentMinutes: 4 }, needle: "silentMinutes" },
+	{ args: { nearRatio: 0.4 }, needle: "nearRatio" },
+	{ args: { nearRatio: 1 }, needle: "nearRatio" },
+	{ args: { remindEveryMinutes: -1 }, needle: "remindEveryMinutes" },
+	{ args: { muted: "yes" }, needle: "muted" },
+	{ args: { hiddenMembers: "x" }, needle: "hiddenMembers" },
+];
+for (const badCase of alBadCases) {
+	const settingsBefore = JSON.stringify(alEnv.ns.data.teams);
+	const decisionsBefore = await alDecisionsText();
+	const out = String(await alRoster.execute(Object.assign({ action: "alerting", team: AL_TEAM }, badCase.args), execFor(alEnv.senderAgent)));
+	check("D7 A6 非法值被拒（" + JSON.stringify(badCase.args) + "）: 原因点名该字段、明说零写入，且 settings 与 decisions.md **逐字节未动**"
+		+ (out.startsWith("写入失败") ? "" : "（实测：" + show(out.slice(0, 160)) + "）"),
+		out.startsWith("写入失败") && out.includes(badCase.needle) && out.includes("零写入")
+			&& JSON.stringify(alEnv.ns.data.teams) === settingsBefore && (await alDecisionsText()) === decisionsBefore);
+}
+const alWorkerToolOut = String(await alRoster.execute({ action: "alerting", team: AL_TEAM, silentMinutes: 20 }, execFor(alEnv.agentFor("session-worker-a"))));
+check("D7 A7 set 的 writer gate 原样（不是现任协调者 ⇒ 拒绝且零写入）: worker 是该队的现任成员，但 policy.writer=coordinator ⇒ 工具面只允许协调者写",
+	alWorkerToolOut.includes("写操作被拒绝") && alWorkerToolOut.includes("只有现任协调者会话 session-self 可写（当前调用会话 session-worker-a）"));
+const alNoTeamOut = String(await alRoster.execute({ action: "alerting", silentMinutes: 20 }, execFor(alEnv.senderAgent)));
+check("D7 A8 set 缺 team ⇒ 拒绝并说明（提醒设置是按团队存的，不猜是哪一个）",
+	alNoTeamOut.startsWith("写入失败") && alNoTeamOut.includes("需要 team"));
+const alUnknownTeamOut = String(await alRoster.execute({ action: "alerting", team: "no-such-team", silentMinutes: 20 }, execFor(alEnv.senderAgent)));
+check("D7 A9 set 的团队不在册 ⇒ 拒绝 + 点名（零写入）",
+	alUnknownTeamOut.includes("不在注册表中") && alUnknownTeamOut.includes("no-such-team"));
+
+// --- B：写路由 POST /team-link/alerting（与两读路由同一道准入） ---------------
+const alRoute = alEnv.routes.find((route) => route.path === rsSurface.ALERTING_ROUTE_PATH);
+/** 驱动这条写路由（与既有 `callRoute` 同一条缝 + 一个可读 body 的请求替身）。 */
+async function alCall(options = {}) {
+	if (alRoute === undefined) return { missing: true, status: 0, headers: {}, json: null, body: "" };
+	const payload = options.body === undefined || options.body === null ? [] : [Buffer.from(String(options.body), "utf8")];
+	const req = {
+		method: options.method ?? "POST",
+		url: options.url ?? "/team-link/alerting?session=session-self",
+		headers: options.headers ?? {},
+		async *[Symbol.asyncIterator]() { for (const chunk of payload) yield chunk; },
+	};
+	const res = {
+		statusCode: undefined,
+		headers: undefined,
+		body: "",
+		writeHead(code, responseHeaders) { this.statusCode = code; this.headers = responseHeaders; return this; },
+		setHeader(name, value) { this.headers = { ...(this.headers ?? {}), [name]: value }; },
+		end(text) { if (text !== undefined) this.body += String(text); return this; },
+	};
+	await alRoute.handler(req, res, "peer" in options ? options.peer : ADMITTED_PEER);
+	let json = null;
+	try { json = JSON.parse(res.body); } catch { json = null; }
+	return { missing: false, status: res.statusCode, headers: res.headers ?? {}, json, body: res.body };
+}
+check("D7 B0 写路由挂上了，且与两条读路由同形（exact ＋ auth: \"required\"）—— 它不是一条无人守的路由",
+	alRoute !== undefined && alRoute.kind === "exact" && alRoute.auth === "required");
+const alGetMethod = await alCall({ method: "GET" });
+check("D7 B1 只认 POST: GET ⇒ 405 + allow: POST（在任何读写之前）",
+	alGetMethod.status === 405 && String(alGetMethod.headers.allow) === "POST");
+const alNoSession = await alCall({ url: "/team-link/alerting", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 20 }) });
+check("D7 B2 缺 ?session= ⇒ 400（写面要知道是谁在改）",
+	alNoSession.status === 400 && alNoSession.json !== null && alNoSession.json.ok === false && String(alNoSession.json.error).includes("session"));
+const alBadJson = await alCall({ body: "{not json" });
+check("D7 B3 body 不是 JSON ⇒ 400 + 可读原因（不是 500、也不抛）",
+	alBadJson.status === 400 && alBadJson.json !== null && alBadJson.json.ok === false && String(alBadJson.json.error).includes("JSON"));
+const alArrayBody = await alCall({ body: "[1,2,3]" });
+check("D7 B4 body 不是 JSON **对象**（是数组）⇒ 400",
+	alArrayBody.status === 400 && alArrayBody.json !== null && alArrayBody.json.ok === false);
+const alHuge = await alCall({ body: JSON.stringify({ team: AL_TEAM, pad: "x".repeat(9 * 1024) }) });
+check("D7 B5 body 超过 8 KiB ⇒ 413（上限是**拒绝**的理由，不是截断）",
+	alHuge.status === 413 && alHuge.json !== null && String(alHuge.json.error).includes("8 KiB"));
+const alUnknownTeam = await alCall({ body: JSON.stringify({ team: "no-such-team", silentMinutes: 20 }) });
+check("D7 B6 团队不在册 ⇒ 404（不是 403：这不是权限问题）",
+	alUnknownTeam.status === 404 && alUnknownTeam.json !== null && String(alUnknownTeam.json.error).includes("不在注册表中"));
+const alRouteSettingsBefore = JSON.stringify(alEnv.ns.data.teams);
+const alRouteDecisionsBefore = await alDecisionsText();
+const alOutsider = await alCall({ url: "/team-link/alerting?session=session-outsider", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 20 }) });
+check("D7 B7 调用方不是该队现任成员 ⇒ 403 + 写明原因；settings 与 decisions.md 零写入",
+	alOutsider.status === 403 && alOutsider.json !== null && String(alOutsider.json.error).includes("不是团队 " + AL_TEAM + " 的现任成员")
+		&& JSON.stringify(alEnv.ns.data.teams) === alRouteSettingsBefore && (await alDecisionsText()) === alRouteDecisionsBefore);
+const alRouteBad = await alCall({ body: JSON.stringify({ team: AL_TEAM, nearRatio: 0.2 }) });
+check("D7 B8 路由的非法值与工具面**同一份**拒绝（同一条 normalizeAlertingPatch）：400 + 点名 nearRatio + 零写入",
+	alRouteBad.status === 400 && alRouteBad.json !== null && String(alRouteBad.json.error).includes("nearRatio")
+		&& String(alRouteBad.json.error).includes("零写入")
+		&& JSON.stringify(alEnv.ns.data.teams) === alRouteSettingsBefore && (await alDecisionsText()) === alRouteDecisionsBefore);
+const alOk = await alCall({ url: "/team-link/alerting?session=session-worker-a", body: JSON.stringify({ team: AL_TEAM, silentMinutes: 25, nearRatio: 0.7, remindEveryMinutes: 5, muted: false, hiddenMembers: [] }) });
+check("D7 B9 现任成员（worker，**不是**协调者）⇒ 200 + { ok:true, team, alerting }（归一化后的值：0.7 原样、25 分钟、5 分钟、不静音、无隐藏）",
+	alOk.status === 200 && alOk.json !== null && alOk.json.ok === true && alOk.json.team === AL_TEAM
+		&& alOk.json.alerting.silentMinutes === 25 && alOk.json.alerting.nearRatio === 0.7
+		&& alOk.json.alerting.remindEveryMinutes === 5 && alOk.json.alerting.muted === false
+		&& JSON.stringify(alOk.json.alerting.hiddenMembers) === "[]");
+const alDecisionsAfterRoute = await alDecisionsText();
+check("D7 B10 路由写成功后同样追加 decisions.md **恰好一行**（作者列 = 调用方会话；正文 `alerting | 调用方 | 改前→改后`）",
+	alDecisionsAfterRoute.trim().split("\n").length === 2
+		&& /^2 \| [^|]+ \| session-worker-a \| alerting \| session-worker-a \| 阈值 15 → 25 分钟/iu.test(alDecisionsAfterRoute.trim().split("\n")[1]));
+check("D7 B11 路由只改该团队的 alerting（写完后角色 / 版本史 / 别的团队行都不动）",
+	alRolesNow() === alRolesBefore && alRow().alerting.silentMinutes === 25);
+const alAnon = await alCall({ peer: undefined, headers: { host: "127.0.0.1:3080" } });
+check("D7 B12 与读路由**同一道准入**: 没有 peer 时自己问 connection —— 夹具默认准入 ⇒ 继续服务（这里给的是一个被拒绝的 body ⇒ 400，而不是 200/503 的混淆）",
+	alAnon.status === 400 && alAnon.json !== null && alAnon.json.ok === false);
+// connection 缺席的夹具：teamEnv 不转这个旋钮，直接走 setup（其余照 teamEnv 的样子种状态）。
+const alNoConnEnv = setup({ sessions: [], useSettings: true, omitConnection: true });
+alNoConnEnv.settings.namespaces.get("team-link").data.teams = structuredClone([alTeamRow()]);
+await waitForChain(alNoConnEnv, 1);
+const alNoConnRoute = alNoConnEnv.routes.find((route) => route.path === rsSurface.ALERTING_ROUTE_PATH);
+let alNoConnStatus = 0;
+if (alNoConnRoute !== undefined) {
+	// 用同一套「没有 peer ⇒ 问 connection」的路：该夹具里 connection 缺席 ⇒ 503。
+	const chunks = [Buffer.from(JSON.stringify({ team: AL_TEAM, silentMinutes: 20 }), "utf8")];
+	const req = { method: "POST", url: "/team-link/alerting?session=session-self", headers: {}, async *[Symbol.asyncIterator]() { for (const chunk of chunks) yield chunk; } };
+	const res = { statusCode: 0, headers: undefined, body: "", writeHead(code, h) { this.statusCode = code; this.headers = h; return this; }, end() { return this; } };
+	await alNoConnRoute.handler(req, res, undefined);
+	alNoConnStatus = res.statusCode;
+}
+check("D7 B13 connection 缺席 ⇒ 503 unavailable（本次请求从未被裁决，不能冒充放行）",
+	alNoConnStatus === 503);
+  
 rmTestRoot();
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

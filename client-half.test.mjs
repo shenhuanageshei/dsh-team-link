@@ -2613,6 +2613,250 @@ for (const auditCase of actAuditFetchCases) {
 			&& hasOnly(afterSubscribe) && !hasOnly(afterRelease));
 }
 
+// ===========================================================================
+// D7（docs/2026-12-13-d7-member-activity-design.md §三 / §四 / §五）：成员活性读数与提醒设置
+// ---------------------------------------------------------------------------
+// 五类判据（设计档 §六 第 2–3 条）：失联 / 接近阈值 / 读数不可得 / 看门狗半句 / 三个开关；
+// 外加会话工具弹窗里那一节「提醒设置」（六个控件 ＋ 保存成功/失败两相）。
+// 全部走 `__testing` 暴露的**真**纯函数与真组件，不把期望规则再抄一份进测试。
+// ===========================================================================
+const d7T = moduleExports.__testing;
+d7T.panelReminderReset();
+const D7_ME = "session-me";
+const D7_DEAD = "session-d7-dead0001";
+const D7_NEAR = "session-d7-near0002";
+const D7_UNK = "session-d7-unk00003";
+/** 一份「有成员活性读数」的载荷：四个在位的现任（我 / 一个已失联 / 一个接近阈值 / 一个读数不可得），
+ *  外加该队一份 alerting 快照。默认把 pending / 看门狗 / 台账 / 收件都清空 —— 每条判据只看它要的那一类。 */
+const d7Payload = (options = {}) => {
+	const payload = JSON.parse(JSON.stringify(actPayload));
+	payload.teams.roles = [
+		{ team: "alpha", role: "coordinator", current: D7_ME },
+		{ team: "alpha", role: "worker", current: D7_DEAD },
+		{ team: "alpha", role: "reviewer", current: D7_NEAR },
+		{ team: "alpha", role: "extra", current: D7_UNK }
+	];
+	payload.teams.members = [
+		{ team: "alpha", role: "coordinator", session: D7_ME, verdict: "ok", state: "idle", silentMinutes: 1, lastActivityAt: actNow - 60000 },
+		{ team: "alpha", role: "worker", session: D7_DEAD, verdict: "dead", state: "unknown", silentMinutes: 45, lastActivityAt: actNow - 45 * 60000 },
+		{ team: "alpha", role: "reviewer", session: D7_NEAR, verdict: "silent-idle", state: "idle", silentMinutes: 25, lastActivityAt: actNow - 25 * 60000 },
+		{ team: "alpha", role: "extra", session: D7_UNK, verdict: "unknown", state: "unknown", silentMinutes: null, lastActivityAt: null }
+	];
+	payload.teams.alerting = [Object.assign({ team: "alpha", silentMinutes: 30, nearRatio: 0.8, remindEveryMinutes: 0, muted: false, hiddenMembers: [] }, options.alerting === undefined ? {} : options.alerting)];
+	if (options.members !== undefined) payload.teams.members = options.members;
+	if (options.pending !== true) payload.pending.rows = [];
+	if (options.watchdogs !== true) payload.watchdogs.rows = [];
+	if (options.tasks !== true) payload.tasksTail.rows = [];
+	if (options.inbox !== true) payload.inbox.rows = [];
+	return payload;
+};
+const d7Roster = (payload, sessionId = D7_ME, now = actNow) => actItemsOf("roster", payload, sessionId, now);
+const d7ItemOf = (items, session) => items.find((item) => item.id.indexOf(":member:alpha/" + session) !== -1);
+
+// --- ① 失联（failed）：verdict ∈ {dead, silent-idle} 且静默 ≥ 阈值 --------------
+const d7FailedItems = d7Roster(d7Payload());
+const d7FailedItem = d7ItemOf(d7FailedItems, D7_DEAD);
+check("D7 ① 失联（failed）: verdict=dead 且静默 45 ≥ 阈值 30 ⇒ 一条 failed 项「<会话后 8 位> 已失联 · 最后动静 <相对时间>」（45 分钟 ⇒「45分钟」），完整会话 id 与最后动静在悬停卡里"
+	+ (d7FailedItem === undefined ? "（实测：没有这一项）" : ""),
+	d7FailedItem !== undefined && d7FailedItem.status === "failed"
+		&& d7FailedItem.text === "dead0001 已失联 · 最后动静 45分钟"
+		&& JSON.stringify(d7FailedItem.details?.description ?? []).indexOf(D7_DEAD) !== -1);
+
+// --- ② 接近阈值（waiting）：静默 ≥ 阈值 × 接近比例 且未失联 -------------------
+const d7NearItem = d7ItemOf(d7FailedItems, D7_NEAR);
+check("D7 ② 接近阈值（waiting）: verdict=silent-idle、静默 25 ≥ 30 × 0.8 = 24 且 < 30 ⇒ 一条 waiting 项「<会话后 8 位> 已静默 25 分钟（阈值 30）」",
+	d7NearItem !== undefined && d7NearItem.status === "waiting" && d7NearItem.text === "near0002 已静默 25 分钟（阈值 30）");
+check("D7 ② 负相（判据真的能区分）: 同一个 jig 里静默 1 分钟的成员（我）**不**成项 —— 上面两条不是「每个成员都列一条」",
+	(d7ItemOf(d7FailedItems, D7_ME) ?? null) === null);
+
+// --- ③ 读数不可得（unknown）：不列成项，只在汇总里说一句 ------------------------
+const d7UnknownSummary = d7FailedItems.find((item) => item.id === "team-link-roster:summary");
+check("D7 ③ 读数不可得: verdict=unknown 的成员**不列成项**，汇总里如实加「1 人读数不可得」；n 只数判得出的人（失联 1 ＋ 接近 1 = 2），m = 4 − 2 = 2"
+	+ (d7UnknownSummary === undefined ? "（实测：没有汇总项）" : ""),
+	(d7ItemOf(d7FailedItems, D7_UNK) ?? null) === null
+		&& d7UnknownSummary !== undefined
+		&& d7UnknownSummary.text === "2 人需关注（另 2 人在跑/空闲） · 1 人读数不可得");
+
+// --- ④ muted：失联 / 接近阈值两类都不进（换届待确认照常） ----------------------
+const d7Muted = d7Roster(d7Payload({ alerting: { muted: true }, pending: true }));
+const d7MutedSummary = d7Muted.find((item) => item.id === "team-link-roster:summary");
+check("D7 ④a muted=true ⇒ 名册**不列**失联/接近阈值（n 只剩「等你确认」那 1 人），而「等你确认换届」照常是 attention 项；读数不可得那句照常如实给",
+	(d7ItemOf(d7Muted, D7_DEAD) ?? null) === null && (d7ItemOf(d7Muted, D7_NEAR) ?? null) === null
+		&& d7Muted.filter((item) => item.status === "attention").length === 1
+		&& d7MutedSummary !== undefined && d7MutedSummary.text === "1 人需关注（另 3 人在跑/空闲） · 1 人读数不可得");
+
+// --- ⑤ hiddenMembers：该会话**永不出现在两段**（含人数统计） ------------------
+const d7Hidden = d7Roster(d7Payload({ alerting: { hiddenMembers: [D7_DEAD] } }));
+const d7HiddenSummary = d7Hidden.find((item) => item.id === "team-link-roster:summary");
+check("D7 ⑤ hiddenMembers: 被隐藏的会话一次都不出现（不成项、也不在人数统计里）—— 4 位在位变成 3 位；另两条判据不受牵连（接近阈值仍在，n=1、m=2）"
+	+ (d7HiddenSummary === undefined ? "（实测：没有汇总项）" : ""),
+	(d7ItemOf(d7Hidden, D7_DEAD) ?? null) === null
+		&& d7HiddenSummary !== undefined
+		&& d7HiddenSummary.text.indexOf("另 2 人") !== -1 && d7HiddenSummary.text.indexOf("1 人需关注") !== -1
+		&& (d7ItemOf(d7Hidden, D7_NEAR) ?? null) !== null
+		&& !d7Hidden.some((item) => JSON.stringify(item).indexOf(D7_DEAD) !== -1));
+
+// --- ⑤b 别人的团队不在我的名册段里说话 ------------------------------------------
+const d7OtherTeamPayload = d7Payload();
+d7OtherTeamPayload.teams.roles.push({ team: "beta", role: "coordinator", current: "session-peer-2" });
+d7OtherTeamPayload.teams.members.push({ team: "beta", role: "worker", session: "session-beta-dead9", verdict: "dead", state: "unknown", silentMinutes: 90, lastActivityAt: actNow - 90 * 60000 });
+d7OtherTeamPayload.teams.members.push({ team: "beta", role: "extra", session: "session-beta-unk9", verdict: "unknown", state: "unknown", silentMinutes: null, lastActivityAt: null });
+d7OtherTeamPayload.teams.alerting.push({ team: "beta", silentMinutes: 30, nearRatio: 0.8, remindEveryMinutes: 0, muted: false, hiddenMembers: [] });
+const d7OtherItems = d7Roster(d7OtherTeamPayload);
+const d7OtherSummary = d7OtherItems.find((item) => item.id === "team-link-roster:summary");
+check("D7 ⑤b 别人的团队不进我的名册段: 我不在 beta 里 ⇒ beta 的失联成员**不成项**、它的「读数不可得」也不计进我的汇总（k 仍是 alpha 的 1）",
+	!d7OtherItems.some((item) => JSON.stringify(item).indexOf("beta-dead9") !== -1)
+		&& d7OtherSummary !== undefined && d7OtherSummary.text.indexOf("1 人读数不可得") !== -1
+		&& d7OtherSummary.text.indexOf("2 人读数不可得") === -1);
+
+// --- ⑥ remindEveryMinutes：同一 (team, session, verdict) 在间隔内不重复冒头 ----
+d7T.panelReminderReset();
+const d7RemindPayload = d7Payload({ alerting: { remindEveryMinutes: 5 } });
+const d7RemindFirst = d7Roster(d7RemindPayload, D7_ME, actNow);
+const d7RemindSecond = d7Roster(d7RemindPayload, D7_ME, actNow + 60000);
+const d7RemindLater = d7Roster(d7RemindPayload, D7_ME, actNow + 6 * 60000);
+check("D7 ⑥ remindEveryMinutes=5: 第一次冒头；同一读数在 1 分钟后**不再冒头**（其余项照常）；过了 6 分钟又重新冒头 —— 读数没变 ⇒ 不重复打扰，读数变了/到期 ⇒ 照常提醒",
+	(d7ItemOf(d7RemindFirst, D7_NEAR) ?? null) !== null
+		&& (d7ItemOf(d7RemindSecond, D7_NEAR) ?? null) === null
+		&& (d7ItemOf(d7RemindLater, D7_NEAR) ?? null) !== null
+		&& (d7ItemOf(d7RemindSecond, D7_DEAD) ?? null) === null && (d7ItemOf(d7RemindLater, D7_DEAD) ?? null) !== null);
+d7T.panelReminderReset();
+
+// --- ⑦ 看门狗那半句：同一份 teams.members 读数 ---------------------------------
+const d7WatchPayload = d7Payload({ watchdogs: true });
+d7WatchPayload.watchdogs.rows = [{ id: "wd-d7", team: "alpha", watcher: D7_ME, targets: [D7_DEAD], silentMinutes: 10, expiresAt: actNow - 1000 }];
+const d7WatchItem = actItemsOf("todos", d7WatchPayload).find((item) => item.id === "team-link-todos:watchdog:wd-d7");
+check("D7 ⑦ 看门狗行补上「已静默 <n> 分钟」: 用同一份 teams.members 读数（dead 45 分钟）—— 「alpha 看门狗 → dead0001：已静默 45 分钟（已到期）」",
+	d7WatchItem !== undefined && d7WatchItem.text === "alpha 看门狗 → dead0001：已静默 45 分钟（已到期）");
+const d7WatchUnknownPayload = d7Payload({ watchdogs: true });
+d7WatchUnknownPayload.watchdogs.rows = [{ id: "wd-d7", team: "alpha", watcher: D7_ME, targets: [D7_UNK], silentMinutes: 10, expiresAt: actNow - 1000 }];
+const d7WatchUnknown = actItemsOf("todos", d7WatchUnknownPayload).find((item) => item.id === "team-link-todos:watchdog:wd-d7");
+check("D7 ⑦ 反例（不编数）: 目标是 verdict=unknown 的成员 ⇒ 只出「已到期」，不从阈值反推一个静默分钟数",
+	d7WatchUnknown !== undefined && d7WatchUnknown.text === "alpha 看门狗 → unk00003：已到期");
+const d7WatchHiddenPayload = d7Payload({ watchdogs: true, alerting: { hiddenMembers: [D7_DEAD] } });
+d7WatchHiddenPayload.watchdogs.rows = [{ id: "wd-d7", team: "alpha", watcher: D7_ME, targets: [D7_DEAD], silentMinutes: 10, expiresAt: actNow - 1000 }];
+check("D7 ⑦ 隐藏成员永不出现在两段: 看门狗的目标被隐藏 ⇒ 这一行连同它的 8 位 id 一起不出现在待办段",
+	!actItemsOf("todos", d7WatchHiddenPayload).some((item) => item.id === "team-link-todos:watchdog:wd-d7" || JSON.stringify(item).indexOf("dead0001") !== -1));
+
+// --- ⑧ 会话工具弹窗里的「提醒设置」（设计档 §四 的第二个入口） -----------------
+/** UI 夹具：面板是**当前会话**（session-cur，来自 sessions 列表）为本队现任成员的那一份。 */
+const d7UiPayload = () => {
+	const payload = d7Payload();
+	payload.teams.roles.push({ team: "alpha", role: "coordinator", current: "session-cur" });
+	return payload;
+};
+const d7MountDialog = (payload, panelFetch, onRefresh) => {
+	windowStub.fetch = panelFetch;
+	const dialog = mount(makeSessionToolsDialog(scene(popularList, NO_WORKSPACES), primitivesStub), {
+		t: tZh,
+		onClose() {},
+		panel: payload === null ? { phase: "loading" } : { phase: "ready", payload },
+		onRefresh: typeof onRefresh === "function" ? onRefresh : function () {},
+		onPage() {}
+	});
+	return dialog;
+};
+/** 这棵（扁平化后的）树里的**元素**节点，按渲染顺序（文本节点跳过）。 */
+const d7Nodes = (tree, out = []) => {
+	if (tree === null || tree === undefined || typeof tree !== "object") return out;
+	if (Array.isArray(tree)) {
+		for (const child of tree) d7Nodes(child, out);
+		return out;
+	}
+	if (typeof tree.type === "string") out.push(tree);
+	d7Nodes(tree.children, out);
+	return out;
+};
+const d7Tree = (dialog) => flatten(dialog.tree);
+const d7Flat = (dialog) => d7Nodes(d7Tree(dialog));
+const d7NodeOf = (nodes, test) => nodes.find(test) ?? null;
+const d7SectionOf = (nodes) => d7NodeOf(nodes, (node) => node.props !== undefined && node.props["data-section"] === "alerting" && node.props.className === "dshsl-pn-sec");
+const d7ControlsOf = (nodes) => ({
+	fields: nodes.filter((node) => node.props !== undefined && typeof node.props["data-field"] === "string").map((node) => node.props["data-field"]),
+	save: d7NodeOf(nodes, (node) => node.props !== undefined && node.props["data-action"] === "alerting-save")
+});
+const d7UiDialog = d7MountDialog(d7UiPayload(), function () { return Promise.resolve({ status: 200, ok: true, text: () => Promise.resolve("{}") }); });
+const d7UiNodes = d7Flat(d7UiDialog);
+const d7UiSection = d7SectionOf(d7UiNodes);
+const d7UiControls = d7ControlsOf(d7UiNodes);
+check("D7 ⑧ 弹窗里有「提醒设置」一节（复用 dshsl-pn-sec 折叠段，data-section=alerting），且它在团队面板 .dshsl-pn **之后**、页脚之前"
+	+ (d7UiSection === null ? "（实测：没有这一节）" : ""),
+	d7UiSection !== null && d7UiSection.props["data-collapsed"] === "true"
+		&& (() => {
+			const panelAt = d7UiNodes.findIndex((node) => node.props !== undefined && node.props.className === "dshsl-pn");
+			const sectionAt = d7UiNodes.findIndex((node) => node === d7UiSection);
+			const footerAt = d7UiNodes.findIndex((node) => node.props !== undefined && node.props.className === "dshsl-st-foot");
+			return panelAt !== -1 && sectionAt > panelAt && footerAt !== -1 && sectionAt < footerAt;
+		})());
+check("D7 ⑧ 六个控件齐了: 阈值 / 比例 / 间隔三个输入 ＋ 静音 checkbox ＋ 隐藏成员列表（空名单 ⇒ 没有删除按钮）＋ 保存按钮；初值就是载荷里那一份 alerting（30 / 80 / 0 / 未静音）",
+	d7UiControls.fields.indexOf("silentMinutes") !== -1 && d7UiControls.fields.indexOf("nearRatioPercent") !== -1
+		&& d7UiControls.fields.indexOf("remindEveryMinutes") !== -1 && d7UiControls.fields.indexOf("muted") !== -1
+		&& d7UiControls.fields.indexOf("addText") !== -1 && d7UiControls.save !== null
+		&& d7UiNodes.some((node) => node.props !== undefined && node.props["data-field"] === "silentMinutes" && String(node.props.value) === "30")
+		&& d7UiNodes.some((node) => node.props !== undefined && node.props["data-field"] === "nearRatioPercent" && String(node.props.value) === "80")
+		&& d7UiNodes.some((node) => node.props !== undefined && node.props["data-field"] === "remindEveryMinutes" && String(node.props.value) === "0")
+		&& d7UiNodes.some((node) => node.props !== undefined && node.props["data-field"] === "muted" && node.props.checked === false)
+		&& !d7UiNodes.some((node) => node.props !== undefined && node.props.className === "dshsl-pn-del")
+		&& d7UiNodes.some((node) => node.props !== undefined && node.props["data-field"] === "silentMinutes" && node.props.type === "number"));
+// 保存：成功 ⇒ POST 到 /team-link/alerting?session=<当前会话>，请求体是五个字段；成功后就地刷新。
+const d7SaveCalls = [];
+let d7RefreshCount = 0;
+const d7SavedDialog = d7MountDialog(d7UiPayload(), function (url, options) {
+	d7SaveCalls.push({ url: String(url), options: options ?? {} });
+	return Promise.resolve({ status: 200, ok: true, text: () => Promise.resolve(JSON.stringify({ ok: true, team: "alpha", alerting: { silentMinutes: 15, nearRatio: 0.9, remindEveryMinutes: 5, muted: true, hiddenMembers: ["session-x"] } })) });
+}, function () { d7RefreshCount += 1; });
+const d7SavedNodes = d7Flat(d7SavedDialog);
+const d7SavedSave = d7ControlsOf(d7SavedNodes).save;
+if (d7SavedSave !== null && typeof d7SavedSave.props.onClick === "function") d7SavedSave.props.onClick();
+await settle();
+await settle();
+const d7SavedPost = d7SaveCalls.length === 0 ? null : d7SaveCalls[0];
+const d7SavedBody = d7SavedPost === null ? null : JSON.parse(d7SavedPost.options.body);
+check("D7 ⑧ 保存: POST 到 /team-link/alerting?session=session-cur（不是 GET、不是别处），请求体带 team ＋ 五个字段；成功后就地刷新一次（onRefresh）并显示「已保存」"
+	+ (d7SavedPost === null ? "（实测：没有发出请求）" : ""),
+	d7SavedPost !== null && d7SavedPost.url === "/team-link/alerting?session=session-cur"
+		&& d7SavedPost.options.method === "POST" && d7SavedBody !== null
+		&& d7SavedBody.team === "alpha" && d7SavedBody.silentMinutes === 30 && d7SavedBody.nearRatio === 0.8
+		&& d7SavedBody.remindEveryMinutes === 0 && d7SavedBody.muted === false
+		&& JSON.stringify(d7SavedBody.hiddenMembers) === "[]"
+		&& d7RefreshCount === 1 && JSON.stringify(d7Tree(d7SavedDialog)).indexOf(tZh("alertingSaved")) !== -1);
+// 保存：失败 ⇒ 一句可读原因、不抛、不刷新。
+let d7FailureThrown = null;
+let d7FailureNodes = [];
+let d7FailureRefreshes = 0;
+let d7FailureDialogRef = null;
+try {
+	const d7FailureDialog = d7MountDialog(d7UiPayload(), function () {
+		return Promise.resolve({ status: 403, ok: false, text: () => Promise.resolve(JSON.stringify({ ok: false, error: "调用方不是团队 alpha 的现任成员" })) });
+	}, function () { d7FailureRefreshes += 1; });
+	d7FailureDialogRef = d7FailureDialog;
+	d7FailureNodes = d7Flat(d7FailureDialog);
+	const d7FailureSave = d7ControlsOf(d7FailureNodes).save;
+	if (d7FailureSave !== null && typeof d7FailureSave.props.onClick === "function") d7FailureSave.props.onClick();
+	await settle();
+	await settle();
+} catch (error) {
+	d7FailureThrown = error;
+}
+const d7FailureAfter = d7FailureNodes.length === 0 ? [] : d7Flat(d7FailureDialogRef);
+check("D7 ⑧ 保存失败 fail-open: 403 的 error 原文就地显示成「保存失败：…」、不抛、不刷新（可改完再存）",
+	d7FailureThrown === null && d7FailureRefreshes === 0
+		&& JSON.stringify(d7FailureAfter).indexOf(tZh("alertingFailed").replace("{reason}", "调用方不是团队 alpha 的现任成员")) !== -1);
+// 非成员 / 没有 alerting 快照 ⇒ 这一节不出现（与两段活动项同一条成员判据）。
+const d7OutsiderPayload = d7Payload();
+const d7OutsiderNodes = d7Flat(d7MountDialog(d7OutsiderPayload, function () { return Promise.resolve({ status: 200, ok: true, text: () => Promise.resolve("{}") }); }));
+check("D7 ⑧ 反例: 当前会话不是任何团队的现任成员（或载荷里没有 alerting 快照）⇒ 「提醒设置」这一节**不出现**（没有可配置的团队时不给一个空表单）",
+	d7SectionOf(d7OutsiderNodes) === null);
+windowStub.fetch = undefined;
+
+// --- ⑨ 字典/导出面：新文案两边都有、测试面真的在场 ----------------------------
+check("D7 ⑨ 中英字典都声明了 D7 的每一句（缺一句会静默渲染成 key 名）",
+	["activitiesWatchdogSilent", "activitiesRosterFailed", "activitiesRosterSilent", "activitiesRosterUnknown",
+		"alertingTitle", "alertingSilentLabel", "alertingNearLabel", "alertingEveryLabel", "alertingMutedLabel",
+		"alertingHiddenTitle", "alertingHiddenAdd", "alertingHiddenRemove", "alertingSave", "alertingSaved", "alertingFailed"]
+		.every((key) => typeof localeDicts.get("zh")?.[key] === "string" && typeof localeDicts.get("en")?.[key] === "string")
+		&& typeof d7T.panelMemberAlerts === "function" && typeof d7T.panelReminderAllowed === "function" && typeof d7T.AlertingSection === "function");
+
 console.log("");
 if (failures === 0) console.log("ALL PASS");
 else console.log(`${failures} FAILURE(S)`);
