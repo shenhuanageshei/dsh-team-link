@@ -5788,6 +5788,8 @@ runtime = 0.3.0-rc.1
    - ⇒ **A6.1 必须两句都查**（`skipping profile bundle` 与 `disabling profile plugin row`）：只查行级那句，在「整包被丢」这一类事故上恒 0 命中，会被读成「没有丢弃行 ⇒ 过」的**假绿**。
 
 
+6. **交付面自审（本分支 vs `main`）**：`git diff --name-status main...HEAD` ⇒ **恰两个文件** —— `M docs/verification-log.md`（＋263 行）、`M host-half.test.mjs`（＋12/−1）。产品代码（`lib/`）、`package.json`、其它文档**零改动**；两条既有未跟踪项（`.investigations/superagent-compare-2026-11-01/`、`docs/comparison-superagent-2026-11-01.md`）不属于本批，未纳入提交。`git rev-parse HEAD` == `git rev-parse origin/verify/0.3.0-real`。
+
 > **★ 三条读数依赖 stderr**：A6.1 的丢弃行、A7 的失败留痕（`skipped references in turn …`，`lib/index.js:1122/:1144`）、A8 的 deprecated 告警 —— 三者都只走宿主 stderr / logger，而本机**没有宿主级文件 sink**（宿主包里只有 `dsh-session-log-*` 这类**会话**日志）。⇒ 想拿原始行，重启时请按上一轮回复里的 `Start-Process … -RedirectStandardError` 方式拉起；否则这三条只能给等价判据（`loadProfileDirectory().skippedBundles` / 夹具计数），读数强度要**如实降级标注**，不冒充原始行。
 
 ### 七、重启后的真机读数（A6 / A8）与 Aw4/Aw5 夹具修复落地
