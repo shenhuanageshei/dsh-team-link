@@ -5847,7 +5847,7 @@ client-half：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`        
 
 | # | 状态 | 还缺什么 |
 | --- | --- | --- |
-| A7 | ⏳ | 需要一个**用户消息里贴 `dsh-session:<另一个会话 id>`** 的回合；我按 §五 的信标（`<referenced-sessions>` 块）看我自己的上下文有没有快照段。★ **代理三条自测路径已逐一排除**（都有读数）：① 子代理 prompt 不是 `source.kind === "user"`（`lib/index.js:1044` 的 `isDirectUserMessage`）；② 跨会话投递 `source.kind = "agent-message"`（`lib/messaging.js:795`）；③ 定时投递 `source: { kind: "schedule" }`（宿主 `@deepseek-ai/dsh-schedule/lib/index.js`）——三者都进不了那条钩子，所以这条**只能由人手输入**才能取证 |
+| A7 | ⏳ | **A7 的夹具/静态半边已绿**（可 grep 的断言名）：① `批 D · U1 核实项（多监听器共存）`（`host-half.test.mjs:11769`）—— 深链照旧注入快照上下文（2 条消息：`injected-1` + 原提示）并把链接归一成 `@label`；② `test/adaptation-030.test.mjs` 的 `A2 深链 prepare：调用点恰 5 个实参且第 4 个是 route`（实读 `prepare 实参 = [agent | target.content | target.references | route | signal]`）。**缺的只是真机那一跑** —— 需要一个**用户消息里贴 `dsh-session:<另一个会话 id>`** 的回合；我按 §五 的信标（`<referenced-sessions>` 块）看我自己的上下文有没有快照段。★ **代理三条自测路径已逐一排除**（都有读数）：① 子代理 prompt 不是 `source.kind === "user"`（`lib/index.js:1044` 的 `isDirectUserMessage`）；② 跨会话投递 `source.kind = "agent-message"`（`lib/messaging.js:795`）；③ 定时投递 `source: { kind: "schedule" }`（宿主 `@deepseek-ai/dsh-schedule/lib/index.js`）——三者都进不了那条钩子，所以这条**只能由人手输入**才能取证 |
 | A9 | ✅ 部分已取（§七.6）：①⑤⑥ 通过、⑦ 交互期零报错 | ②③④ 无回合未触发（明细见 §七.6） |
 
 #### 七.6 A9 · GUI 眼视（React 19 客户端）
