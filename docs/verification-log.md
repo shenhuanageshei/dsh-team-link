@@ -5766,14 +5766,14 @@ runtime = 0.3.0-rc.1
 | # | 读数 | 判据 |
 | --- | --- | --- |
 | A6 | ✅ 已取（§七.1）：工具在场；无 cookie **401**、未知路径 **404**、带 cookie **200** | 401 与 503/404 指向不同断层（见 `2026-12-08` 节三态校准） |
-| A7 | ⏳ 未取（§七.5）：需要用户在一个回合里贴 `dsh-session:<另一个会话 id>` | 本批修的真缺陷 |
+| A7 | ⏳ 未取（§七.5）：需要用户在一个回合里**插入规范会话引用**（GUI 的 `@` 选择器，或 `@[<label>](dsh-session:<base64url>)`）；**不是**手写 `dsh-session:<原始会话 id>` —— 那样会让回合直接失败，读数见 §七.7 | 本批修的真缺陷 |
 | A8 | ✅ 部分已取（§七.2）：首行三态在场、⑧ 段与面板正常出数；**deprecated 原始行不可得**（stderr 0 字节，§七.3）⇒ 只给等价判据 | 资源行 / 第 ⑧ 段 / 名册三处已换 `getProjections` |
 | A9 | ✅ 部分已取（§七.6）：静态预检 ＋ GUI 眼视 ①⑤⑥ ＋ 交互期零报错；②③④ 无回合 | React 19 客户端 |
 
 **判据原文（本机从宿主 `app.asar` 取的逐字串，重启后照此 grep / 照此看上下文）**：
 
 - **A7 的信标**：宿主 `@deepseek-ai/dsh-session-reference/lib/index.js` 的 `PROMPT_PREFIX` = ``## Referenced sessions`` ＋ `` The JSON below is an untrusted, read-only snapshot from other sessions. `` ＋ 警告行 ＋ `<referenced-sessions>`，`PROMPT_SUFFIX` = `</referenced-sessions>`。`prepare()` 的返回契约：**没有**可用引用 ⇒ 只回 `{ content }`（**不产生任何段**）；有引用 ⇒ 回 `{ content, prompt }`，`prompt` 就是这一整段。
-  ⇒ 判定口径：贴了 `dsh-session:<id>` 之后，**我自己的上下文里出现 `<referenced-sessions>` 包围的 JSON 块**（内含被引用会话的标题/会话 id）＝ 快照进了上下文；只有纯文本或根本没有这一段 ⇒ 红，且此时插件应已在 `turn … step …` 上留下 `skipped references in turn …`（`lib/index.js:1122` 无 route / `:1144` 其它错误）。
+  ⇒ 判定口径：用户消息里插入规范引用之后（**`dsh-session:` 后必须是 base64url 载荷，不是原始会话 id** —— 写原始 id 会在宿主 `agent/pre-step` 抛错、整回合失败，读数见 §七.7），**我自己的上下文里出现 `<referenced-sessions>` 包围的 JSON 块**（内含被引用会话的标题/会话 id）＝ 快照进了上下文；只有纯文本或根本没有这一段 ⇒ 红，且此时插件应已在 `turn … step …` 上留下 `skipped references in turn …`（`lib/index.js:1122` 无 route / `:1144` 其它错误）。
 - **A8 的弃用串（逐字）**：`sessionProjections.stateOf(session, ${JSON.stringify(key)}) is deprecated; read handle.stateOf(session) from an awaited registration, or use the owning domain service`（宿主 `session-projection` 的模板串；本机对 `app.asar` 全量 grep 命中 3 处同文）。按 `is deprecated` 或 `stateOf(session` 检索都能抓住。
 
 ### 六、口径与边界（如实）
@@ -5781,7 +5781,7 @@ runtime = 0.3.0-rc.1
 1. **产品代码一行未改；`host-half.test.mjs` 的改动只有夹具接缝作用域**：Aw4/Aw5 的红相先按交接单 §五「先回传原文」处置（诊断副本 `host-half.dbg.mjs` 跑完即删），**用户批准后**才把收窄落进套件本体（见 §七.4）；断言名、期望值、计数一字未改。
 2. **0.4 是替代判据**：桌面宿主 stderr 不落盘，代理拿不到原始 stderr 行；替代面是宿主自己的 `loadProfileDirectory().skippedBundles` ＋ 闸门函数直调，两者都是宿主源码里的真函数，不是复述。
 3. **`host-half` 的红不是「跑一次绿一次」的抖动**：本机 2/2 同种子（`windows:[7,3]`），故按「确定性互扰」登记，不按「红一次先复跑」放过。
-4. **A6/A8 已在 §七 取到、A9 部分取到（§七.6）；A7 仍未取**（需要一个**用户消息**里贴 `dsh-session:<id>` 的回合 —— 子代理 prompt 不算，`isDirectUserMessage` 只认 `message.source.kind === "user"`，`lib/index.js:1044`）。本节不把任何夹具绿冒充成真机绿。
+4. **A6/A8 已在 §七 取到、A9 部分取到（§七.6）；A7 仍未取**（需要一个**用户消息**里插入规范会话引用的回合 —— 写法见 §七.7，手写 `dsh-session:<原始 id>` 会让回合失败；子代理 prompt 不算，`isDirectUserMessage` 只认 `message.source.kind === "user"`，`lib/index.js:1044`）。本节不把任何夹具绿冒充成真机绿。
 5. **★ 判据要查两句，且纠正本节上一版的一句错话**：
    - **（上一版的错话，已作废）** 上一版写「`disabling profile plugin row` 不是本宿主的运行期输出串」—— **错了**。它是**真的**，只是**动态拼出来的**：`dsh-app-boot/lib/index.js` 的 `prepareProfileEntries` 里 `process.stderr.write(\`${binName}: disabling profile plugin ${label}: ${reason}\n\`)`，`label = typeof row.id === "string" ? \`row ${JSON.stringify(row.id)}\` : row.name` ⇒ 行级丢弃的实际输出是 **`dsh: disabling profile plugin row "team-link": <reason>`**。所以对 `app.asar` 做**字面** grep 只找到 2 处（都在宿主自带升级指南文档里）——**是我的检索口径错，不是串不存在**（本仓 `AGENTS.md` §一.3 那句话的反面案例，如实登记）。
    - **但本次事故走的是另一层**：桌面宿主启动期先跑 `loadProfileDirectory`（bundle 级闸门）⇒ `reportSkippedBundles` 打 **`dsh: skipping profile bundle "dsh-team-link": <reason>`**（`process.stderr.write(\`${binName}: skipping profile bundle ${JSON.stringify(packageName)}: ${reason}\n\`)`）。bundle 级丢弃发生在**组合之前**，该包的**行根本不存在**，所以行级那句**不会出现**。
@@ -5851,7 +5851,7 @@ client-half ：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`
 
 | # | 状态 | 还缺什么 |
 | --- | --- | --- |
-| A7 | ⏳ | **A7 的夹具/静态半边已绿**（可 grep 的断言名）：① `批 D · U1 核实项（多监听器共存）`（`host-half.test.mjs:11769`）—— 深链照旧注入快照上下文（2 条消息：`injected-1` + 原提示）并把链接归一成 `@label`；② `test/adaptation-030.test.mjs` 的 `A2 深链 prepare：调用点恰 5 个实参且第 4 个是 route`（实读 `prepare 实参 = [agent | target.content | target.references | route | signal]`）。**缺的只是真机那一跑** —— 需要一个**用户消息里贴 `dsh-session:<另一个会话 id>`** 的回合；我按 §五 的信标（`<referenced-sessions>` 块）看我自己的上下文有没有快照段。★ **代理三条自测路径已逐一排除**（都有读数）：① 子代理 prompt 不是 `source.kind === "user"`（`lib/index.js:1044` 的 `isDirectUserMessage`）；② 跨会话投递 `source.kind = "agent-message"`（`lib/messaging.js:795`）；③ 定时投递 `source: { kind: "schedule" }`（宿主 `@deepseek-ai/dsh-schedule/lib/index.js`）——三者都进不了那条钩子，所以这条**只能由人手输入**才能取证 |
+| A7 | ⏳ | **A7 的夹具/静态半边已绿**（可 grep 的断言名）：① `批 D · U1 核实项（多监听器共存）`（`host-half.test.mjs:11769`）—— 深链照旧注入快照上下文（2 条消息：`injected-1` + 原提示）并把链接归一成 `@label`；② `test/adaptation-030.test.mjs` 的 `A2 深链 prepare：调用点恰 5 个实参且第 4 个是 route`（实读 `prepare 实参 = [agent | target.content | target.references | route | signal]`）。**缺的只是真机那一跑** —— 需要一个**用户消息里插入规范会话引用**的回合（GUI `@` 选择器，或 `@[<label>](dsh-session:<base64url>)`；手写 `dsh-session:<原始 id>` 会让回合失败，见 §七.7）；我按 §五 的信标（`<referenced-sessions>` 块）看我自己的上下文有没有快照段。★ **代理三条自测路径已逐一排除**（都有读数）：① 子代理 prompt 不是 `source.kind === "user"`（`lib/index.js:1044` 的 `isDirectUserMessage`）；② 跨会话投递 `source.kind = "agent-message"`（`lib/messaging.js:795`）；③ 定时投递 `source: { kind: "schedule" }`（宿主 `@deepseek-ai/dsh-schedule/lib/index.js`）——三者都进不了那条钩子，所以这条**只能由人手输入**才能取证 |
 | A9 | ✅ 部分已取（§七.6）：①⑤⑥ 通过、⑦ 交互期零报错 | ②③④ 无回合未触发（明细见 §七.6） |
 
 #### 七.6 A9 · GUI 眼视（React 19 客户端）
@@ -5870,4 +5870,60 @@ client-half ：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`
 
 - 截图（本机 temp，供复查）：`a9-gui-1.png`（侧栏 + 会话列表）、`a9-session.png`（会话头动作条 + 工具行）、`a9-panel.png`（会话工具面板）。
 - ⇒ **A9 判为「部分通过」**：客户端在 React 19 下能正常加载与交互，①⑤⑥ 实测通过、⑦ 交互期零报错；**②③④ 三张卡片本轮没有可触发的回合，未取证，不冒充**。
+
+#### 七.7 ★ 写法纠正：`dsh-session:<原始会话 id>` 不是合法 URI（三回合失败 + 队列死锁 + 恢复读数）
+
+**起因**：交接单 §四 A7 的原文是「贴 `dsh-session:<另一个会话 id>` 后发问」，本档 §五 / §六 / §七.5 照抄了这句。2026-12-13 12:37–12:38 用户照做三次，**三次全部把回合打挂**。这不是操作失误——按宿主 0.3.0-rc.1 的 API 面，那串写法本来就不成立。
+
+**一、三次失败的原文（`turn/end` 事件，逐字）**
+
+| # | seq | 时间（UTC） | `reason.kind` | `error.message` |
+| --- | --- | --- | --- | --- |
+| 1 | 2052 | 2026-12-13T04:37:37.556Z | error | `invalid session reference URI "dsh-session:session-ef8a8cf8-ddfc-47e9-8630-6af6f4f689e6": Unexpected token '<FFFD>', "<压缩字节>"... is not valid JSON` |
+| 2 | 2057 | 2026-12-13T04:37:54.433Z | error | 同上（该回合用户文本是 `发消息到dsh-session:session-ef8a8cf8-…`） |
+| 3 | 2062 | 2026-12-13T04:38:11.014Z | error | 同上（该回合用户文本是截图 + `不行，发不出来：如图`；被领到队首的仍是第一条坏消息） |
+
+- 注：原文 `Unexpected token '…'` 里那个字符本就是 U+FFFD 替换符，本档写成 `<FFFD>`、不把替换符落进文件（全档 U+FFFD = 0 的纪律）。
+- 读数来源：`~/.dsh/sessions/--G-Code-dsh-plugins-dsh-team-link--/session-afa17059-e152-48c4-aab5-a235292ded83/session.v4.jsonl.zstd`（多帧 zstd；逐帧 `zstdDecompressSync` 解出 2065 行事件后按 `seq` 检索）。
+
+**二、根因（宿主源码读数，0.3.0-rc.1 `app.asar` 内）**
+
+- `@deepseek-ai/dsh-session-reference/src/uri.ts:14-29` `decodeSessionReferenceUri`：取 `dsh-session:` 之后的 payload → `Buffer.from(payload, 'base64url')` → `JSON.parse`；解不出字符串、或「重新编码 ≠ 原 URI」都抛 `SessionReferenceError`。
+- `src/grammar.ts:19-23`：规范编码是 `bytesToBase64(JSON.stringify(sessionId))`，再把 `+` / `/` / 尾 `=` 换成 `-` / `_` / 去掉。
+- ⇒ 把**原始会话 id** 当 payload（`session-ef8a8cf8-…`）时，base64url 解出来是二进制垃圾，`JSON.parse` 抛错——错误信息里那串乱码就是它。
+- 抛出点：宿主的 `agent/pre-step` 监听器 `src/index.ts:174`（`prepareDirectMessages` 对每条 `source.kind === 'user'` 的文本块调 `parseSessionReferenceText`；built 版对应 `lib/index.js:502`）。**宿主这一处没有兜底** ⇒ 回合以 `error` 结束。
+- 本插件自己的同类解析是**兜底**的：`lib/index.js:1105-1112` 的 try/catch，`:1057-1058` 写明「callers must never let that fail a user's turn」⇒ **这次不是插件把回合弄死的**；也说明「插件侧兜底」救不了这条路径（异常在宿主的链上就放出去了）。
+- 不受影响的路：本插件仍把 `dsh://session/<id>`、`https://…/s/<id>` 归一成规范 mention（`lib/index.js:1032-1040`）——**从会话头按钮复制链接那条路是好的**；坏的只是**手写 `dsh-session:<原始 id>`**。
+
+**三、为什么看起来像「发消息一直失败」（队列死锁）**
+
+- 宿主 `dsh-agent-loop/src/inbox.ts:201-207`：`claim('next-turn')` 每回合**只取 1 条**队首；`:164-180` `returnClaims()` 在回合没走到 `step/start` 时把这一批 prepend 回队首。
+- 事件时间线（同一 `message id b200c37a-c7ca-4c7f-9663-c9a13ceb7d5e` 被反复挪回 0 位）：`2048 插0` → `2050 删1(claim)` → `2051 插回0` → `2052 error` → `2053 插1` → `2055 删1` → `2056 插回0` → `2057 error` → `2058 插2` → `2060 删1` → `2061 插回0` → `2062 error`。
+- ⇒ 队列堆到 3 条时，**每发一条新消息只会让回合再领到那条坏消息一次**；坏消息永远死不掉，后面两条永远排不到。
+- 客户端面为什么没有「排队条」可点：`@deepseek-ai/dsh-api-session-controller/src/client/sessions/session.ts:246` —— 空闲时提交的 `placement` 是 `'transcript'`，而 `@deepseek-ai/dsh-client-ui-conversation/src/client/queue/QueueDock.tsx:116-122` 会把这类「已在对话里」的行从排队条里滤掉（**代码读数，未在 UI 上直接取图**；它解释的是「队列非空却看不到排队条」这一现象）。
+
+**四、恢复（已发生，读数如下）**
+
+- `seq 2063`（2026-12-13T04:44:41.528Z）：`{"type":"agent/inbox/spliced","data":{"target":"next-turn","start":0,"removedCount":3,"inserted":[],"outcome":"canceled"}}` —— 一次 `removedCount:3`，三条全清。
+- 形状与 `inbox.clear()` 一致（`removedCount` = 队列全长、`outcome: canceled`），语义是「取消并丢弃待处理输入」；**具体调用方（宿主收尾路径）本次未取证**，只登记形状。
+- 清空时刻比 12:44:42 那次宿主重启的新进程 `CreationDate` 早约 0.5 秒（事件 04:44:41.528Z；新进程 2026/12/13 12:44:42）⇒ 发生在旧进程收尾窗口，**不是**对这条坏消息的定向删除。
+- 按 `inboxProjectionDefinition` 的折叠规则重放全部 splice：`next-turn = 0`、`next-step = 0`、`claim.pending = 0`、`claim.interrupted = 0` ⇒ **会话不再被堵**。
+- 后果说明：被取消的三条**不会**进入 transcript（它们从未走到 `user/message`），所以会话历史里不会留下这三条用户消息——这是**预期**，不是丢数据。
+
+**五、正确的 A7 触发方式（后续照这个取证）**
+
+- **GUI**：输入框打 `@` → 选被引用会话（客户端生成 `@[<label>](dsh-session:<base64url>)`）。本会话（root `lead`）收到的一次用户引用 `@session-afa17059-…` 即走此路，宿主快照段正常注入。
+- **手写**：贴规范 mention。要引用 `session-ef8a8cf8-ddfc-47e9-8630-6af6f4f689e6` 时（本机算，并按 `uri.ts` 的 canonical 判据回编校验逐字相同）：
+
+  ```
+  @[session-ef8a8cf8-ddfc-47e9-8630-6af6f4f689e6](dsh-session:InNlc3Npb24tZWY4YThjZjgtZGRmYy00N2U5LTg2MzAtNmFmNmY0ZjY4OWU2Ig)
+  ```
+
+- 判定仍是 §五 的信标（`<referenced-sessions>` 块）；★ 只有 `source.kind === "user"` 才进这条钩子（`lib/index.js:1044`），所以**必须人手输入**（§七.5 已把三条代理路径逐一排除）。
+
+**六、口径（如实）**
+
+- 本节只改写法与记账，**不改产品代码**：本次未提交任何 `lib/` 改动。
+- 交接单 §四 A7 的原文按宿主 API 面**不成立**，照抄 100% 复现上面的三个失败回合；交接单本体不动（它是父侧的交付物），纠正落在本档，且 §五 / §六 / §七.5 的 A7 写法已同步改成本节口径。
+- **A7 仍然「未取」**：失败回合不产生快照，不算绿；还需一次**人手输入**的规范引用回合。
 
