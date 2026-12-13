@@ -5724,7 +5724,7 @@ $ curl -s -i 'http://127.0.0.1:58111/'                       | head -2
 HTTP/1.1 401 Unauthorized        ← 服务器活着、平台准入在（根路径），只是这条路由不在
 ```
 
-2. **心跳现场没有本次启动的目录**：`~/.dsh/team-link/forensics/` 共 **10** 个 boot 目录（`FORENSICS_KEEP_BOOTS = 10`，`lib/forensics.js:79`），最新一个是 `2026-12-13T02-08-53-277Z-17096`（= 10:08:53、pid **17096**）；**没有** `…-22012`（当前进程）。`start()` 的第一句就是 `mkdirSync`（`lib/forensics.js:428`，同步、在 `apply` 收尾被 `void forensics.start()` 调用）⇒ 目录缺席可判「`apply` 从未执行 ⇒ 插件没装上」。
+2. **心跳现场没有本次启动的目录**：`~/.dsh/team-link/forensics/` 共 **10** 个 boot 目录（`FORENSICS_KEEP_BOOTS = 10`，`lib/forensics.js:79`），最新一个是 `2026-12-13T02-08-53-277Z-17096`（= 10:08:53、pid **17096**）；**没有** `…-22012`（当前进程）。`start()`（`lib/forensics.js:426`）在写首拍之前先同步建目录（`mkdirSync(dir, { recursive: true })`，`lib/forensics.js:431`；调用点是 `apply` 收尾的 `void forensics.start()`）⇒ 目录缺席可判「`apply` 从未执行 ⇒ 插件没装上」。★ 行号 as-of 2026-12-13 实读修正（代码评审 🔵#2：原写 `:428`，实为 `:431`；`start()` 本体在 `:426`）。
 
 3. **时间线（这就是根因）**：
 
@@ -5792,7 +5792,7 @@ runtime = 0.3.0-rc.1
 
 ### 七、重启后的真机读数（A6 / A8）与 Aw4/Aw5 夹具修复落地
 
-**重启事实（可核）**：新宿主进程 `pid 25776`、`StartTime 2026/12/13 11:01:34`；`~/.dsh/team-link/forensics/` 新增两个 boot 目录 `2026-12-13T03-00-38-260Z-5300`（11:00:38、pid 5300）与 `2026-12-13T03-01-37-992Z-22400`（11:01:37）⇒ **`apply` 真的跑了**（`start()` 第一句就是同步 `mkdirSync`，`lib/forensics.js:416` 的注释写明这是「activation 之后目录就在那儿」的判据）；GUI 端口 `127.0.0.1:61510`（启动 stdout 的 `dsh web:` 行）；`team_link_*` 工具在本会话工具面**在场**（`team_link_status` / `team_link_roster` 实调成功）。
+**重启事实（可核）**：新宿主进程 `pid 25776`、`StartTime 2026/12/13 11:01:34`；`~/.dsh/team-link/forensics/` 新增两个 boot 目录 `2026-12-13T03-00-38-260Z-5300`（11:00:38、pid 5300）与 `2026-12-13T03-01-37-992Z-22400`（11:01:37）⇒ **`apply` 真的跑了**（`start()` 建目录用同步 `mkdirSync` —— `lib/forensics.js:426` 的函数体、`:431` 那一句；`:415-418` 的注释写明这是「activation 之后目录就在那儿」的判据）；GUI 端口 `127.0.0.1:61510`（启动 stdout 的 `dsh web:` 行）；`team_link_*` 工具在本会话工具面**在场**（`team_link_status` / `team_link_roster` 实调成功）。
 
 #### 七.1 A6 · 两条读路由的准入三态（curl 实调）
 
@@ -5839,6 +5839,7 @@ client-half：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`        
 ```
 
 - **遗留（如实）**：`setup()` 仍然 fire-and-forget 起心跳写者（125 处），本轮只把**接缝作用域**收窄，没有改动夹具生命周期；将来若再加「共享接缝」的判据，同一个坑会再现。记作**测试夹具债**，不在本批修。
+- **约定（代码评审 🔵#3 采纳）**：本套件**将来任何「共享接缝」判据一律带 `file !== <目标>` 守卫**（照 Aw4/Aw5 本轮的写法）；根治方案（夹具收尾 dispose 心跳写者）留待专门的测试债轮。
 
 #### 七.5 仍未取 / 部分取证的条目
 
