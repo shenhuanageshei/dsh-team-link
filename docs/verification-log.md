@@ -5927,6 +5927,7 @@ client-half ：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`
 - 交接单 §四 A7 的原文按宿主 API 面**不成立**，照抄 100% 复现上面的三个失败回合；交接单本体不动（它是父侧的交付物），纠正落在本档，且 §五 / §六 / §七.5 的 A7 写法已同步改成本节口径。
 - **A7 仍然「未取」**（本节成立时）：失败回合不产生快照，不算绿；还需一次**人手输入**的规范引用回合。
 - **★ 已在 2026-12-13 14:09 补齐**：用户用 GUI `@` 插入规范引用后，本轮上下文出现了快照段 ⇒ A7 判绿，读数见 **§七.8**（本节的写法纠正仍然有效）。
+- **上游报告（2026-12-13 提交）**：[deepseek-ai/deepseek-harness#15473](https://github.com/deepseek-ai/deepseek-harness/discussions/15473)，标题 `[BUG] Malformed dsh-session: reference aborts the turn, and the failed message is re-queued at the inbox head (persistent session DoS)`，分类 **General**；正文含本节的源码位置、事件序列与三条修法建议（① 解析失败 fail-soft、② 不把用户消息永久重投队首、③ 可选兼容 `dsh-session:<原始 id>`）。★ 这是**报给宿主**的条目；本仓侧能做的仍只有「把说明书写对」——插件的 `agent/pre-step` 监听器排在宿主**外层**（宿主外壳级条目先装配、本插件后装配并 `prepend`），宿主在里层先解析先抛，插件侧改写改不到那段文本（理由见本轮对话与 §七.7 二）。
 
 #### 七.8 ★ A7 真机读数（绿）：规范会话引用 → 快照段真机注入
 
