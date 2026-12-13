@@ -130,7 +130,7 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 
 ### 6.4 团队名册段的映射（D4）
 
-- **段标题即汇总**：`团队名册 · <n> 人需关注（另 <m> 人在跑/空闲）`。n = 0 且 m > 0 时该段**不渲染**（**宿主行为已读码核实**：面板构建活动条目时只有 `items.length > 0` 才加入渲染列表 —— 宿主 `client.js` 里 `activityEntries` 的构建处，空分栏连标题都不画）。也就是说，「全员正常」时它在面板里**安静地消失**、不占位置；真机再核一次（验收 13）。
+- **段标题是静态的**（宿主契约读数，2026-12-13：`activities.ts` 的 `title: () => string` **不带 sessionId**，且 `sections.ts` 的 `projectSections` 只在 locale / 槽版本 / 活动列表变化时重读 title ⇒ 数据到达不会刷新标题）⇒ 口径改为：标题恒为「团队名册」，**汇总放进该段的第一行**（`<n> 人需关注（另 <m> 人在跑/空闲）`）。n = 0 且 m > 0 时该段**不渲染**（**宿主行为已读码核实**：面板构建活动条目时只有 `items.length > 0` 才加入渲染列表 —— 宿主 `client.js` 里 `activityEntries` 的构建处，空分栏连标题都不画）。也就是说，「全员正常」时它在面板里**安静地消失**、不占位置；真机再核一次（验收 13）。
 - **只把有问题的列成项**：失联 ⇒ `failed`；接近静默阈值 ⇒ `waiting`；等你确认 ⇒ `attention`。
 - 每项一行：成员会话 id 后 8 位 + 状态短语；完整会话 id 与最后动静放进宿主悬停卡（`details`）。
 - 段顺序固定在待办之后（241 > 240），用户仍可拖动调整（宿主的偏好存在浏览器 `localStorage`，与本插件无关）。
@@ -172,7 +172,17 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 6. 滚动容器：`[data-scroll-owner="session-tools"]` **恰一个**，且 `.dshsl-pn` 与 `.dshsl-st-list` **都**没有 `max-height`（§5.1；评审 🔵#7 要求两个选择器都查）；
 7. 落点行五态：新形态出现且含路径，旧四态逐字不变（§5.2）；
 8. 旧入口（侧栏「会话工具」）照旧可开、旧面板照旧渲染 —— **US-3 的这条按夹具级验收即可，不再补真机项**（口径显式声明，评审 🔵#7）；
-9. `node client-half.test.mjs` 全绿（310 + 新增）；`node host-half.test.mjs` 全绿（1814）。
+9. `node client-half.test.mjs` → `ALL PASS` / `assertion total: 314 (failed: 0)` / EXIT=0；`node host-half.test.mjs` → `ALL PASS` / `assertion total: 1821 (failed: 0)` / EXIT=0（**批 2a 实跑读数**：host 1814→1821（+7）、client 310→314（+4）；本轮交付方与父侧各跑一次同结果）。
+
+**被授权的既有断言改动（闭集，全批只有这 5 处；其余一字不改）**：
+
+| # | 断言位置 | 改前 → 改后 | 授权来源 |
+| --- | --- | --- | --- |
+| 1 | `host-half` W7 第一条：预算数 | `pnBudgetReads === 12` → `=== 13` | 裁决 B（§6.2） |
+| 2 | `host-half` W7「翻页只读」：第二页读数 | `pnReads2 === PN_ALL.length - 12` → `… - 12 + 1`（verdict 行数那半**不动**） | 裁决 B |
+| 3 | `host-half` W7 第一条：标签措辞 | 「恰 12 次」→「恰 13 次（会话池 12 ＋ 调用方自己 1）」 | 裁决 B |
+| 4 | `host-half` 🔵#3 负相：no-register 那一栏 | `⚠ 存储：仅进程内存（重启即失）—— 原因：no-register` → `存储：尚无数据（首次写入会落盘到 <绝对路径>）` | §七（本节早就写明「随文案改准」） |
+| 5 | `client-half` 可读性① ＋ §4.3.2 文档顺序 | 上限从 `.dshsl-pn` 改判到唯一滚动容器 `.dshsl-st-scroll`；顺序期望里插入 `dshsl-st-scroll` | §5.1（单滚动区**必然**翻转这两条；用户已批准 D1） |
 
 **需真机眼视（0.3.0-rc.1）**：
 10. 打开会话面板看到两段，顺序为「团队待办 → 团队名册」，与状态卡一致；
@@ -197,6 +207,23 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 | **B：给自家只读路由加一节 `inbox`** | 服务端 `read-surface.js` 加一段派生（与 `team_link_team_read` 的收件视图同一份逻辑）＋ 客户端加一类映射；仍不新增宿主依赖（NF-4 不破） | 范围变大，多一处要测；派生口径必须与工具那条**同源**，否则两处读数会打架 |
 
 **裁决（用户 2026-12-13 16:2x）：B** —— 给自家只读接口加一节 `inbox`。落点：§6.2 的形状约定 + §6.3 的未读行 + §七 的 `lib/read-surface.js`。**代价如实**：服务端多一段派生，且必须与 `team_link_team_read` 的收件视图同源（两处读数打架视为缺陷）。
+
+### D6（⚠ 待用户裁决，Stage 3 的施工前提）
+
+**问题**：§6.3/§6.4 要的四类输入在 `GET /team-link/panel` 载荷里**没有结构化形态**（`lib/read-surface.js:855-866`：只有 `lines`，仅 `sessions` 与本批新增的 `inbox` 带 `rows`）：
+
+- 「换届 pending 里 `<role>` **指向我**」：pending 行没有「现任会话」字段 ⇒ 判不出指向谁；
+- 「看门狗**到期**」：到期是 `toLocaleString()` 的本地化串，不可靠解析（「目标失联」可由 `sessions.rows` 的 verdict 得）；
+- 「台账里**分配给我**」：载荷没有任何字段表达「分配给谁」，设计档也没定义它怎么表达；
+- 「名册谁在等你确认 / 接近静默阈值」：只能从 `teams.lines` 与活性文本**抠行**，与「客户端只显示、不重算」红线（W2/W6）相抵。
+
+| 路子 | 代价 | 备注 |
+| --- | --- | --- |
+| **A：给载荷加加性 `rows`** | `pending` / `watchdogs` / `tasksTail` 各加一列结构化行、`teams` 加 `roles: [{role, current}]`；既有 `lines` 一个字节不改 | 与 D5-B 同一种加法；Stage 3 只动 `lib/client.js` |
+| **B：客户端解析现有文本行** | 零服务端改动 | **与「客户端不重算」红线相抵，不建议** |
+| **C：拆到批 2b** | 批 2a 只交旧弹窗两处 + 收件段 | 面板两段整体挪后 |
+
+**我的建议：A**，并同时定义「分配给我」= `tasks.md` 里该任务号**最近一条主张的 author 字段等于调用方会话 id**（候选 `claim` / `block` / `plan` 三类都算「与我有关」，按 §6.3 的 running/waiting 规则落状态）。
 
 ### 评审处置记录（2026-12-13）
 
