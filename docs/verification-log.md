@@ -5602,3 +5602,191 @@ EXIT: 0（全绿）
 - **口径**：两条作业各自独立、串行执行（先 host 后 client），全程约 4 分钟；工作树在执行前后均干净（HEAD `9e0de49`）。
 - **字节复测（同批改准）**：`lib/index.js` = **261,392 B**、`lib/read-surface.js` = **67,853 B**、`lib/sections.js` = **37,063 B** —— §六 记的 36,818 是评审 🔵#4 的 error 形状守卫落地**之前**的值（守卫 +245 B）；合规档 §六 两处已同步为 37,063，Rr7 判等保持一致。
 - **剩余未取**：0.3.0-rc.1 真机读数（A6/A7/A8）与 React 19 眼视 —— 桌面仍实跑 0.2.2-rc.5（`contractWatch`: `platformVersion=0.2.2-rc.5`, source=plugin-manager）。
+
+## 2026-12-13 0.3.0-rc.1 真机读数（magic · Windows 桌面）
+
+> 交接单：`docs/2026-12-13-handover-0.3.0-verification.md`；交接代码版本 `main@e6979d5`（0.7.0），本机 HEAD **`686c463`**（其直接后代）。
+> **环境**：DSH 桌面 `0.3.0-rc.1`（`resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-app-boot/package.json` 的 `version`，且 `getDshRuntimeVersion()` 实读回 `0.3.0-rc.1`）；Node `v24.14.0`；GUI `http://127.0.0.1:58111`；宿主进程 pid **22012**、`StartTime 2026/12/13 10:39:22`；档案 `C:\Users\jufds\.dsh\profiles\desktop`；插件接线 `node_modules/dsh-team-link -> G:\Code\dsh-plugins\dsh-team-link`（`link:`）。
+
+> **一句话结论（三条，均为本机实跑）**：
+> ① 定向断言 `test/adaptation-030.test.mjs` **8/8 全绿**、`client-half` **310/0 全绿**；
+> ② `host-half` 本机 **`1814 (failed: 5)` / EXIT=1**，根因是**夹具互扰**（崩溃现场心跳与 Aw4/Aw5 共用同一道改名接缝），**不是 0.3.0 回归** —— 把接缝按目标文件收窄后，**同一份 lib 代码**跑出 `ALL PASS / 1814 (failed: 0)`；
+> ③ **A6/A7/A8/A9 四条真机读数被同一件事挡住**：本机当前进程启动于 **10:39:22**，而 `git pull` 落在 **10:45:33** ⇒ 内存里装的是**拉取之前**的 **0.6.1**，它被 0.3.0 兼容闸门**静默丢弃**（两条读路由 404、`team_link_*` 工具全缺席）⇒ **必须先重启 DSH 才能测 A6–A9**。
+
+### 一、自检（交接单 §二 0.1–0.4）
+
+| # | 命令 / 动作 | 期望 | 实测 | 结论 |
+| --- | --- | --- | --- | --- |
+| 0.1 | `git log --oneline -1` | `e6979d5` 或其后代 | `686c463 docs: 批 2 需求档（按建议口径）+ 0.3.0-rc.1 真机验证交接单` | 过 |
+| 0.2 | `node -e "console.log(require('./package.json').version)"` | `0.7.0` | `0.7.0` | 过 |
+| 0.3 | 宿主 `@deepseek-ai/dsh-app-boot/package.json` 的 `version` | `0.3.0-rc.1` | `0.3.0-rc.1`；`getDshRuntimeVersion()` 实调同值（`DSH_CLIENT_VERSION` 环境变量亦同） | 过 |
+| 0.4 | 启动 stderr 无 `disabling profile plugin row … team-link` | 无 | **读不到**：桌面宿主 stderr 不落盘（`%APPDATA%\DSH Desktop\logs\host\` 最新一份是 `2026-09-24`）。改用宿主自己的函数取**等价可核**读数 —— 见 §三。★ 见 §六.5：本次事故走的是 **bundle 级**丢弃（`skipping profile bundle`），行级那句只在「行进得了组合」时才出现 ⇒ **两句都要查** | 改判据 |
+
+**0.4 的替代判据（可核）**：直接调用宿主 `@deepseek-ai/dsh-app-boot` 的 `loadProfileDirectory('dsh', <档案目录>, <installAnchor>)`（与桌面宿主 `dsh-desktop-host/lib/index.js:720-721` 同一条调用链），读它返回的 `skippedBundles`：
+
+```text
+skipped count: 5
+dshmarket
+@changfenhuang/dsh-genui
+dsh-dream-skin
+dsh-pet
+dsh-rewind-plugin
+dsh-team-link 在 skippedBundles 里：[]（空）
+layers count: 29 · layers 含 dsh-team-link：packageDir = C:\Users\jufds\.dsh\profiles\desktop\node_modules\dsh-team-link，patch = insert:{id:team-link,name:dsh-team-link}
+```
+
+⇒ **以盘上这份 0.7.0 代码解析，`dsh-team-link` 过闸、层在、不会被跳过。** 这一条是「重启之后会装上」的正面读数；它**不**代表当前进程里装上了（见 §三）。
+
+再加上**组合面**读数（宿主自己的 `composeEntries(profile.layers.map(l => l.patches))`）：
+
+```text
+composed entries: 277
+team-link rows: [{"id":"team-link","name":"dsh-team-link"}]
+```
+
+⇒ 行进得了组合、且不在 `skippedBundles` 里。**重启即挂**（这一条是预测，不是已发生的事实；已发生的事实见 §三）。
+
+### 二、两套全量套件（交接单 §三）
+
+命令与取码方式（无管道取退出码，输出重定向到文件）：
+
+```bash
+$ node host-half.test.mjs > /tmp/h2.log 2>&1; echo HOST_EXIT=$?   # 串行、独占机器
+HOST_EXIT=1
+DURATION=50s
+5 FAILURE(S)
+assertion total: 1814 (failed: 5)
+
+$ node client-half.test.mjs > /tmp/c.log 2>&1; echo CLIENT_EXIT=$?
+CLIENT_EXIT=0
+ALL PASS
+assertion total: 310 (failed: 0)
+```
+
+| 套件 | 交接单期望 | 本机实测 | 判定 |
+| --- | --- | --- | --- |
+| `node host-half.test.mjs` | 1814 / 0 失败 / EXIT=0 | **1814 / 5 失败 / EXIT=1**（**连跑 2 次同结果**，`[AW5-DIAG] windows` 两次都是 `[7,3]`） | **红**（根因见下，非适配面） |
+| `node client-half.test.mjs` | 310 / 0 失败 / EXIT=0 | **310 / 0 / EXIT=0**（**连跑 2 次同结果**，符合本档 `2026-11-19` 的「全绿一律以连续两次同结果为准」） | 绿 |
+
+**5 条红项（完全清单）**：`批 L · Aw4`（rename 失败有重试且修好即落盘）、`批 L · Aw5`（重试耗尽后的失败方向）、`批 R · Rr8`、`批 T · Tr7`、`批 X · X5` —— 后三条是**聚合判据**（它们断言「既有判据全绿」，前面红了必红），真正的行为红项只有 **Aw4 / Aw5** 两条。
+
+**根因（实测，不是推断）**：`lib/forensics.js` 的**崩溃现场心跳**复用 `writePolicyFileAtomic`（`lib/forensics.js:342`），因此**同一条 `renameThroughSeam` 接缝**；而 Aw4/Aw5 把接缝当**进程独占**用了。本机实跑里，心跳写在 Aw5 的计数窗口内落下：
+
+```text
+[AW5-DIAG] {"seamCalls":10,"windows":[7,3],"outside":0,"retryWarns":1,"downgradeWarns":1,"leftovers":[],"placement":"⚠ 存储：仅进程内存（重启即失）—— 原因：文件不可写","seamRestored":true}
+```
+
+期望 `windows:[3,3]`（每次 update 恰 3 次尝试），实得 **`[7,3]`** —— 多出来的 4 次是心跳的原子写。诊断副本（临时复制 `host-half.dbg.mjs`，跑完已删除，仓库零改动）在接缝里加栈打印，拿到调用方原文：
+
+```text
+[AW4-DBG] seam#1/#2/#3 tmp=policy.json.tmp-<pid>-<hex>
+    at writePolicyFileAtomic (lib/index.js:1560)
+    at async persistPolicyFile (lib/policy-store-lifecycle.js:187)
+    at async Object.update (lib/policy-store-lifecycle.js:446)
+[AW5-DBG] seam#1 counting=true call#=1 tmp=heartbeat.json.tmp-<pid>-<hex>
+    at writePolicyFileAtomic (lib/index.js:1560)
+    at async writeHeartbeat (lib/forensics.js:342)
+    at async Object.start (lib/forensics.js:438)
+[AW5-DBG] seam#3/#5 counting=true tmp=heartbeat.json.tmp-<pid>-<hex>   ← 定时器相续调用
+```
+
+**对照实验（把接缝按目标文件收窄，仅诊断副本，未入仓、未改 `lib/`）**：接缝第一句 `if (file !== aw4File) { await rename(tmp, file); return; }`（Aw5 用 `aw5File`）⇒
+
+```text
+EXIT=0 · ALL PASS · assertion total: 1814 (failed: 0)
+[AW5-DIAG] {"seamCalls":6,"windows":[3,3],"outside":0,"retryWarns":1,"downgradeWarns":1,"leftovers":[],"placement":"⚠ 存储：仅进程内存（重启即失）—— 原因：文件不可写","seamRestored":true}
+```
+
+⇒ **同一份 `lib/`、同一台机器、同一条命令**，只差接缝作用域：红 → 绿。**重试实现本身是对的**（3 次尝试、6 = 2 写 × 3、留痕恰 1 行、零 `.tmp-*` 残留、接缝已还原 —— 这些子判据在绿相里逐条成立）。本条**未提交修复**：按交接单 §五「红相先回传、不改代码绕过」，改动留给父侧裁定。**建议的修法（一行级）**：Aw4/Aw5 的注入接缝按 `file` 收窄到各自 `policy.json`，心跳等旁路写入直接放行 —— 断言强度不变（它钉的本来就是「每次 policy 写恰 3 次尝试」）。
+
+**为什么这不是「偶发」而是结构性**：`host-half.test.mjs` 里 `setup({…})` 有 **125** 处调用点，每个夹具都走同一条 `apply(ctx)`（`host-half.test.mjs:1425`），而 `apply` 的收尾是 `void forensics.start()`（`lib/index.js:3220`，**fire-and-forget、夹具不 await 也不 dispose**）⇒ 一次套件跑下来有**上百个心跳写者**与 Aw4/Aw5 抢同一道 `renameThroughSeam`。心跳本身是隔离的（每个夹具一个私有 `DSH_HOME`，`host-half.test.mjs:1406`；真机 `~/.dsh/team-link/forensics/` 在 4 次套件跑期间**零新增**，最新仍是 `10:08` 那一份）⇒ 不污染用户目录，但**接缝从来不是进程独占的**；风险随套件时长增长，本机 50s 就命中。
+
+**同类前科（本档已登记）**：`2026-11-19` 节的「套件抖动」（`1814 (failed: 4)` 与 `1814 (failed: 0)` 同码两读数）与 `批 X` 续做轮（`[AW5-DIAG] seamCalls=9`）都是**同一族**。但本机这次**不是偶发**：连跑 **2/2** 同结果（`windows:[7,3]`），第三次（诊断副本，多了 stdout 噪声）Aw4 转绿、Aw5 仍红 ⇒ 判为**该机器的确定性互扰**，不能按「红一次先复跑」处置。
+
+### 三、A6 红相：当前进程里插件根本不在（重启前读数）
+
+**这是本批最重要的读数 —— 它同时解释了 A6/A7/A8/A9 为什么此刻一条都测不了。**
+
+1. **两条读路由：404，且与「未知路径」逐字同形**（三态校准里 404 = 路由没挂上）：
+
+```bash
+$ curl -s -i 'http://127.0.0.1:58111/team-link/export?session=session-afa17059-e152-48c4-aab5-a235292ded83&format=md' | head -6
+HTTP/1.1 404 Not Found
+Date: Sun, 13 Dec 2026 02:52:53 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+Transfer-Encoding: chunked
+（无响应体）
+
+$ curl -s -i 'http://127.0.0.1:58111/team-link/panel?session=…' | head -6    # 同上，404 无体
+$ curl -s -i 'http://127.0.0.1:58111/team-link/nope'        | head -6    # 对照：同一形状的 404
+$ curl -s -i 'http://127.0.0.1:58111/'                       | head -2
+HTTP/1.1 401 Unauthorized        ← 服务器活着、平台准入在（根路径），只是这条路由不在
+```
+
+2. **心跳现场没有本次启动的目录**：`~/.dsh/team-link/forensics/` 共 **10** 个 boot 目录（`FORENSICS_KEEP_BOOTS = 10`，`lib/forensics.js:79`），最新一个是 `2026-12-13T02-08-53-277Z-17096`（= 10:08:53、pid **17096**）；**没有** `…-22012`（当前进程）。`start()` 的第一句就是 `mkdirSync`（`lib/forensics.js:428`，同步、在 `apply` 收尾被 `void forensics.start()` 调用）⇒ 目录缺席可判「`apply` 从未执行 ⇒ 插件没装上」。
+
+3. **时间线（这就是根因）**：
+
+```text
+$ git reflog --date=iso -3
+686c463 HEAD@{2026-12-13 10:45:33 +0800}: pull: Fast-forward       ← 拉取落在 10:45:33
+3207e04 HEAD@{2026-11-30 23:11:51 +0800}: pull: Fast-forward       ← 拉取前盘上是 3207e04（= 0.6.1）
+
+$ powershell -NoProfile -Command "Get-Process -Id 22012 | Select-Object Id,ProcessName,StartTime | Format-List"
+Id : 22012 · ProcessName : DeepSeek Harness · StartTime : 2026/12/13 10:39:22
+```
+
+⇒ **进程先起（10:39:22，盘上还是 0.6.1），代码后拉（10:45:33，才变成 0.7.0）**。桌面宿主的加载是启动期一次性的（交接单 §一.3 已写明）。
+
+4. **闸门对 0.6.1 的真实裁决**（用宿主自己的函数跑，`evaluatePluginCompatibility(manifest, {}, getDshRuntimeVersion())`）：
+
+```text
+runtime = 0.3.0-rc.1
+0.6.1 gate → Plugin dsh-team-link@0.6.1 is incompatible with dsh 0.3.0-rc.1: requirements {"@deepseek-ai/dsh-api-session-controller":"^0.1.0-rc.6 || ^0.1.5-rc.1 || ^0.2.0-rc.1", …（7 条同形）…}. Running it may cause crashes or data loss. … Exact-version exemption: not active.
+0.7.0 gate → PASS（不会跳过）
+0.6.1 engines = {"node":">=22"}        ← 没有 engines.dsh ⇒ 闸门回退去逐条判 @deepseek-ai/dsh-* peer
+0.7.0 engines = {"node":">=22","dsh":">=0.2.0-rc.1"}
+```
+
+宿主闸门源码（`dsh-app-boot/lib/index.js` 的 `unmetRequirements`）：**有 `engines.dsh` 就只看它、忽略 peer；没有才逐条判 peer**。0.6.1 没有 `engines.dsh`，而它的 peer 上界只到 `^0.2.0-rc.1` ⇒ `satisfies('0.3.0-rc.1', '^0.2.0-rc.1', {includePrerelease:true}) = false` ⇒ **整包被静默丢弃**（只往 stderr 打一行，GUI 零提示）—— 正是 `AGENTS.md` §四第 4 条描述的那条失效形态。0.7.0 的两条修法（补 peer 分支 ＋ 加 `engines.dsh`）都已落地，所以**重启即装上**。
+
+5. **A7/A8/A9 的连带状态**：`team_link_*` 工具在本会话工具面**全缺席**（可核：本会话声明的工具清单里没有任何 `team_link_` 前缀）；客户端面（导出按钮 / 回执卡 / 聊天卡片 / `/team_session` 结果卡 / 侧栏入口 / 团队面板）依赖宿主半边的路由与服务，当前进程里一并缺席。⇒ **A6 的「401/200」、A7、A8、A9 全部无法在当前进程取证，必须重启后再测。**
+
+### 四、定向断言与旁证（不需要重启即可取）
+
+- `node test/adaptation-030.test.mjs` ⇒ **`PASS 8 / 8 · FAIL 0`、EXIT=0**（A1 peer / A2 深链 5 参 / A3 投影三支 / A4 缺席降级 / A5 路由声明与 peer 优先级 / A9 台账；A9 的「台账存在性」一支在本机 SKIP —— 台账不进仓，与另一台机器一致）。
+- A8 的**静态半边**在 A3 里成立：夹具提供 `getProjections` 时 `getProjections calls = 5 · stateOf calls = 0`、`readSessionUsage：getProjections=3 · stateOf=0`。
+- A8 的**已知例外**仍在（与交接单 §四 A8 的括号一致，不是回归）：`lib/team-session-creation.js` 的 **512 / 565 / 583** 三处仍直呼 `stateOf`。
+- 交接单 §六 的边界：批 2 需求档 `docs/2026-12-13-panel-activities-requirements.md` 已成文（3,987 B）；未开工实施。
+- **A9 的静态预检（React 19 移除面，`lib/client.js` 156,665 B）**：`ReactDOM.render` / `findDOMNode` / `componentWillMount` / `componentWillReceiveProps` / `componentWillUpdate` / `contextTypes` / `propTypes` / `createClass` / `defaultProps` **全 0 命中**；`React.createElement` 85 处（React 19 仍支持）；`ref="` 唯一 1 处命中是**拼属性的字符串**（`:908` `parts.push("ref=" + meta.ref)`，非 React ref），元素上的 ref 只有回调 ref（`:2539` `ref: button`）⇒ **没有 React 19 已移除的用法**。★ 这只是静态预检，**不能顶替 A9 的眼视**（渲染期/控制台告警只能真机看）。
+
+### 五、待办（重启后必须补的四条）
+
+| # | 读数 | 判据 |
+| --- | --- | --- |
+| A6 | 重启后 stderr/等价面：`dsh-team-link` 不被跳过；`team_link_*` 工具在场；两条路由无 cookie ⇒ **401/403**（不是 503/404） | 401 与 503/404 指向不同断层（见 `2026-12-08` 节三态校准） |
+| A7 | 贴 `dsh-session:<另一个会话 id>` 后，模型上下文里出现**被引用会话的快照段**（不是纯文本）；失败时日志有 `skipped references in turn …` | 本批修的真缺陷 |
+| A8 | 资源行读数期间**无** `sessionProjections.stateOf(…) is deprecated`（例外：上面那 3 处 `stateOf`）；`team_link_roster action=get` 首行仍是存储三态之一 | 资源行 / 第 ⑧ 段 / 名册三处已换 `getProjections` |
+| A9 | Web GUI 眼视 7 项（头部动作条 / 工具行回执卡 / 接收卡 / 发送卡 / `/team_session` 结果卡 / 侧栏入口 / 团队面板）＋ 控制台**零** React 报错或警告 | React 19 客户端 |
+
+**判据原文（本机从宿主 `app.asar` 取的逐字串，重启后照此 grep / 照此看上下文）**：
+
+- **A7 的信标**：宿主 `@deepseek-ai/dsh-session-reference/lib/index.js` 的 `PROMPT_PREFIX` = ``## Referenced sessions`` ＋ `` The JSON below is an untrusted, read-only snapshot from other sessions. `` ＋ 警告行 ＋ `<referenced-sessions>`，`PROMPT_SUFFIX` = `</referenced-sessions>`。`prepare()` 的返回契约：**没有**可用引用 ⇒ 只回 `{ content }`（**不产生任何段**）；有引用 ⇒ 回 `{ content, prompt }`，`prompt` 就是这一整段。
+  ⇒ 判定口径：贴了 `dsh-session:<id>` 之后，**我自己的上下文里出现 `<referenced-sessions>` 包围的 JSON 块**（内含被引用会话的标题/会话 id）＝ 快照进了上下文；只有纯文本或根本没有这一段 ⇒ 红，且此时插件应已在 `turn … step …` 上留下 `skipped references in turn …`（`lib/index.js:1122` 无 route / `:1144` 其它错误）。
+- **A8 的弃用串（逐字）**：`sessionProjections.stateOf(session, ${JSON.stringify(key)}) is deprecated; read handle.stateOf(session) from an awaited registration, or use the owning domain service`（宿主 `session-projection` 的模板串；本机对 `app.asar` 全量 grep 命中 3 处同文）。按 `is deprecated` 或 `stateOf(session` 检索都能抓住。
+
+### 六、口径与边界（如实）
+
+1. **没有改产品代码、没有改 `host-half.test.mjs`**：Aw4/Aw5 的红相按交接单 §五「先回传原文」处置；`host-half.dbg.mjs`（含诊断打印与收窄接缝的那份副本）跑完即删，`git status` 除两条既有未跟踪项外干净。
+2. **0.4 是替代判据**：桌面宿主 stderr 不落盘，代理拿不到原始 stderr 行；替代面是宿主自己的 `loadProfileDirectory().skippedBundles` ＋ 闸门函数直调，两者都是宿主源码里的真函数，不是复述。
+3. **`host-half` 的红不是「跑一次绿一次」的抖动**：本机 2/2 同种子（`windows:[7,3]`），故按「确定性互扰」登记，不按「红一次先复跑」放过。
+4. **A6/A7/A8/A9 四条真机读数本节未取**，原因与证据见 §三；本节不把任何夹具绿冒充成真机绿。
+5. **★ 判据要查两句，且纠正本节上一版的一句错话**：
+   - **（上一版的错话，已作废）** 上一版写「`disabling profile plugin row` 不是本宿主的运行期输出串」—— **错了**。它是**真的**，只是**动态拼出来的**：`dsh-app-boot/lib/index.js` 的 `prepareProfileEntries` 里 `process.stderr.write(\`${binName}: disabling profile plugin ${label}: ${reason}\n\`)`，`label = typeof row.id === "string" ? \`row ${JSON.stringify(row.id)}\` : row.name` ⇒ 行级丢弃的实际输出是 **`dsh: disabling profile plugin row "team-link": <reason>`**。所以对 `app.asar` 做**字面** grep 只找到 2 处（都在宿主自带升级指南文档里）——**是我的检索口径错，不是串不存在**（本仓 `AGENTS.md` §一.3 那句话的反面案例，如实登记）。
+   - **但本次事故走的是另一层**：桌面宿主启动期先跑 `loadProfileDirectory`（bundle 级闸门）⇒ `reportSkippedBundles` 打 **`dsh: skipping profile bundle "dsh-team-link": <reason>`**（`process.stderr.write(\`${binName}: skipping profile bundle ${JSON.stringify(packageName)}: ${reason}\n\`)`）。bundle 级丢弃发生在**组合之前**，该包的**行根本不存在**，所以行级那句**不会出现**。
+   - ⇒ **A6.1 必须两句都查**（`skipping profile bundle` 与 `disabling profile plugin row`）：只查行级那句，在「整包被丢」这一类事故上恒 0 命中，会被读成「没有丢弃行 ⇒ 过」的**假绿**。
+
+
+> **★ 三条读数依赖 stderr**：A6.1 的丢弃行、A7 的失败留痕（`skipped references in turn …`，`lib/index.js:1122/:1144`）、A8 的 deprecated 告警 —— 三者都只走宿主 stderr / logger，而本机**没有宿主级文件 sink**（宿主包里只有 `dsh-session-log-*` 这类**会话**日志）。⇒ 想拿原始行，重启时请按上一轮回复里的 `Start-Process … -RedirectStandardError` 方式拉起；否则这三条只能给等价判据（`loadProfileDirectory().skippedBundles` / 夹具计数），读数强度要**如实降级标注**，不冒充原始行。
+
