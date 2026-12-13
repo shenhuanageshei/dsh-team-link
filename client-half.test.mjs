@@ -2197,11 +2197,19 @@ const actStranger = {
 	sessions: actPayload.sessions,
 	inbox: { present: true, lines: [], rows: [] }
 };
-check("§八 3 边界③（2026-12-13 用户裁决：稳定显示）：这个会话不属于任何团队时，两段**各给一条占位**（待办「没有需要你动手的事」＋ 名册「全员正常（<m> 人）」）—— 工作区里有团队，段就不能忽隐忽现",
+check("§八 3 边界③（2026-12-13 用户裁决②「我都不在团队里，为什么也显示」）：**非成员 ⇒ 两段都不出现** —— 工作区里别人的团队不该出现在你的面板上",
+	actItemsOf("todos", actStranger, "session-outsider").length === 0 && actItemsOf("roster", actStranger, "session-outsider").length === 0);
+check("§八 3 边界③b（2026-12-13 用户裁决①「两段时有时无、切会话就不见了」）：**是本队成员、但没有属于它的事** ⇒ 两段各给一条占位（待办「没有需要你动手的事」＋名册「全员正常（<m> 人）」），不整段消失",
 	(() => {
-		const todos = actItemsOf("todos", actStranger, "session-outsider");
-		const roster = actItemsOf("roster", actStranger, "session-outsider");
+		const quietMember = JSON.parse(JSON.stringify(actPayload));
+		quietMember.inbox.rows = [];
+		quietMember.pending.rows = [];
+		quietMember.watchdogs.rows = [];
+		quietMember.tasksTail.rows = [];
+		const todos = actItemsOf("todos", quietMember, "session-peer-1");
+		const roster = actItemsOf("roster", quietMember, "session-peer-1");
 		return todos.length === 1 && todos[0].id === "team-link-todos:idle" && todos[0].status === "inactive"
+			&& todos[0].text === "没有需要你动手的事"
 			&& roster.length === 1 && roster[0].id === "team-link-roster:summary" && roster[0].text === "全员正常（3 人）";
 	})());
 const actEmptyPayload = {
@@ -2475,6 +2483,9 @@ for (const auditCase of actAuditFetchCases) {
 {
 	const fixture = JSON.parse(JSON.stringify(actPayload));
 	const caller = "session-user-abcdef12";
+	// ★ 2026-12-13 用户裁决②：两段只对本队现任成员显示 ⇒ 夹具必须**把调用方放进 teams.roles**，
+	//   否则（非成员）名册段根本不出现，这条断言测不到文案格式。
+	fixture.teams.roles.push({ team: "alpha", role: "coordinator", current: caller });
 	fixture.pending.rows = [{ team: "alpha", role: "coordinator", current: caller, successor: "session-next-99999999", expiresAt: actNow + 600000 }];
 	const item = actItemsOf("roster", fixture, caller).find((entry) => entry.id.indexOf(":pending:") !== -1);
 	check("审计 #4（§6.4）: 名册项文案含**该成员会话 id 后 8 位**（现任 abcdef12）—— 行内只留 8 位、完整 id 只在悬停卡",
