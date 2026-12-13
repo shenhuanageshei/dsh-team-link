@@ -5838,6 +5838,10 @@ cookie 的取法（可复现）：`curl -c jar.txt 'http://127.0.0.1:61510/?toke
 修复后：EXIT=0 · `ALL PASS` · `assertion total: 1814 (failed: 0)`
         `[AW5-DIAG] {"seamCalls":6,"windows":[3,3],"outside":0,"retryWarns":1,"downgradeWarns":1,"leftovers":[],"seamRestored":true}`     （2/2 同结果）
 client-half：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`                            （未受影响，2/2 同结果）
+
+重启后复跑（pid 30620 @12:17:39，同一台机、同一份代码，非旧进程状态）：
+host-half   ：EXIT=0 · `ALL PASS` · `assertion total: 1814 (failed: 0)` · `"seamCalls":6,"windows":[3,3]`
+client-half ：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`
 ```
 
 - **遗留（如实）**：`setup()` 仍然 fire-and-forget 起心跳写者（125 处），本轮只把**接缝作用域**收窄，没有改动夹具生命周期；将来若再加「共享接缝」的判据，同一个坑会再现。记作**测试夹具债**，不在本批修。
