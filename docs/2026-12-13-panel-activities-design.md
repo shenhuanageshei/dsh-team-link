@@ -101,14 +101,20 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 
 复用既有**只读**路由 `GET /team-link/panel?session=<id>`（同源、带 cookie，走 `lib/client.js` 已有的 `panelUrl` / `readPanelState` / `panelSections`）。
 
-**载荷现有字段（读码）**：`placementLine / form / teams / pending / watchdogs / tasksTail / sessions` 七项（`lib/read-surface.js:731` 起）。**其中没有「收件 / 未读」** ⇒ 需求档 US-1 点名的「定向发给我的未处理消息」在批 2a 的现有数据源里**取不到**。两条路子见 §九 **D5**：A 批 2a 先不做这一条；B 给自己这条只读路由加一节 `inbox`（仍是自家路由，不违反 NF-4）。**待用户裁决。**
+**载荷字段（读码）**：现有 `placementLine / form / teams / pending / watchdogs / tasksTail / sessions` 七项（`lib/read-surface.js:731` 起），**其中没有「收件 / 未读」**。
+
+**D5 已裁决（用户 2026-12-13 16:2x）：走 B** —— 给这条自家只读路由**新增一节 `inbox`**（不改宿主、不新增依赖，NF-4 不破）。
+
+- 派生口径必须与 `team_link_team_read` 的**收件视图**同源：取调用方会话最近 20 条消息里带 `ref=t-<n>` 且尚无后续反应的那些；两处读数打架视为缺陷。
+- 形状沿用既有段约定：`inbox: { present, lines: string[], rows?: [...] }`；无会话身份时 `present: false` + `unavailable.reason` 如实降级。
+- 既有七项**一字不改**（`host-half` 里锁载荷形状的断言只做**加法**，不改旧期望）。
 
 ### 6.3 团队待办段的映射（D3）
 
 | 数据来源（panel 载荷） | 活动项状态 | 文案形状 |
 | --- | --- | --- |
 | §② 换届 pending 里 `<role>` 指向我 | `attention` | 「等你确认的换届：<role>（继任者 <id 后 8 位>）」 |
-| 定向发给我且未处理的消息（`ref=t-*`） | `attention` | ⚠ **D5 待裁决** —— 现有载荷没有这个数据源（见 §6.2） |
+| `inbox` 段里定向发给我、尚无反应的项（D5-B 新增） | `attention` | 「<team>：<摘要（截断 40 字）>（<相对时间>）」 |
 | §③ 看门狗到期 / 目标失联 | `waiting` | 「<target 后 8 位> 已静默 <n> 分钟」 |
 | §⑥ 台账里分配给我、未 done 的 `t-*` | `running` / `waiting` | 「t-<n> <一句话>」 |
 
@@ -142,7 +148,8 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 
 | 文件 | 改动 |
 | --- | --- |
-| `lib/client.js` | ① 新滚动容器与 CSS 收敛（§5.1）；② 两个 activity 注册 + 映射 + 轮询（§6） |
+| `lib/client.js` | ① 新滚动容器与 CSS 收敛（§5.1）；② 两个 activity 注册 + 映射 + 轮询（§6）；③ 消费 `inbox` 段（§6.3 未读行） |
+| `lib/read-surface.js` | `buildPanelPayload` **新增 `inbox` 段**（D5-B，§6.2）；既有七项一字不改 |
 | `lib/policy-store-lifecycle.js` | 落点行新增「尚无数据」文案（§5.2） |
 | `host-half.test.mjs` | 锁落点行的既有断言随文案改准（§5.2 的新形态） |
 | `client-half.test.mjs` | 新增：单滚动容器计数、两段注册形状、映射表、轮询/退避、fail-open |
@@ -185,7 +192,7 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 | **A：批 2a 先不做这一条** | 0（需求档 US-1 要删掉这一句） | 待办段首版少一类；用户最关心的「有人给我发消息了」看不到 |
 | **B：给自家只读路由加一节 `inbox`** | 服务端 `read-surface.js` 加一段派生（与 `team_link_team_read` 的收件视图同一份逻辑）＋ 客户端加一类映射；仍不新增宿主依赖（NF-4 不破） | 范围变大，多一处要测；派生口径必须与工具那条**同源**，否则两处读数会打架 |
 
-**我的建议：B**，理由是 US-1 里那是用户亲自点的名字，而「等着我回消息」恰好是「要我做啥」里最像「要我动手」的一类；且走自家路由，不碰宿主。
+**裁决（用户 2026-12-13 16:2x）：B** —— 给自家只读接口加一节 `inbox`。落点：§6.2 的形状约定 + §6.3 的未读行 + §七 的 `lib/read-surface.js`。**代价如实**：服务端多一段派生，且必须与 `team_link_team_read` 的收件视图同源（两处读数打架视为缺陷）。
 
 ### 评审处置记录（2026-12-13）
 
