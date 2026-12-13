@@ -1985,6 +1985,408 @@ check("§5.1 单滚动区 CSS: .dshsl-st-scroll 是唯一的滚动容器（max-h
 		&& !/\.dshsl-pn\{[^}]*max-height:/.test(stage2Css) && !/\.dshsl-pn\{[^}]*overflow-y:auto/.test(stage2Css)
 		&& !/\.dshsl-st-list\{[^}]*max-height:/.test(stage2Css) && !/\.dshsl-st-list\{[^}]*overflow:auto/.test(stage2Css));
 
+// ===========================================================================
+// 批 2a · Stage 3（设计档 docs/2026-12-13-panel-activities-design.md §6.1–§6.6）：
+// 会话面板的两个原生活动段（团队待办 240 / 团队名册 241）—— 注册形状、映射表（含边界用例）、
+// fail-open、轮询生命周期。判据逐条对 §八 第 1–5 条；映射读的是 __testing 暴露的**真**纯函数，
+// 不把期望规则再抄一份进测试。
+// ===========================================================================
+const actT = moduleExports.__testing;
+const actNow = 1800000000000;
+const ACT_STATUSES = ["running", "attention", "waiting", "done", "failed", "canceled", "inactive"];
+const actIso = (n) => new Date(Date.UTC(2026, 11, 13, 9, 0, n)).toISOString();
+
+/** 再 apply 一次 bundle，并把 `sessionPanelActivities` 换成一个记录桩。
+ *  `absent` 模拟老宿主（服务不在）；`injectNeverFires` 是 cordis「依赖不满足 ⇒ 回调不跑」的真形状；
+ *  `noInject` 是连 `ctx.inject` 都没有的壳。 */
+function activitiesEnv(options = {}) {
+	const registered = [];
+	const released = [];
+	const warnings = [];
+	const service = {
+		register(activity) {
+			if (options.registerThrows === true) throw new Error("duplicate activity id");
+			registered.push(activity);
+			return () => { released.push(activity.id); };
+		}
+	};
+	const scope = { uiConversation: uiConversationStub, sessions: sessionsServiceStub, workspaces: workspacesServiceStub, uiWorkspace: uiWorkspaceServiceStub };
+	if (options.absent !== true) scope.sessionPanelActivities = service;
+	scope.get = (name) => scope[name];
+	const context = {
+		effect(fn) { const disposer = fn(); return typeof disposer === "function" ? disposer : () => {}; },
+		locale: {
+			register(_namespace, lang, dict) { localeDicts.set(lang, dict); return () => {}; },
+			bind() {
+				const dict = localeDicts.get(options.lang ?? "zh") ?? {};
+				return (key) => (Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : key);
+			}
+		},
+		slots: { inject(_name, register) { return register(); }, register() { return () => {}; }, entries() { return []; } },
+		sessions: sessionsServiceStub,
+		get(name) { return scope[name]; },
+		inject(_specs, callback) {
+			if (options.injectNeverFires === true) return undefined;
+			return callback(scope);
+		}
+	};
+	if (options.noInject === true) delete context.inject;
+	const realWarn = console.warn;
+	console.warn = (...args) => warnings.push(args.map((value) => String(value)).join(" "));
+	const realQuery = documentStub.querySelector;
+	documentStub.querySelector = () => ({});
+	let thrown = null;
+	try { moduleExports.apply(context); } catch (error) { thrown = error; }
+	finally { documentStub.querySelector = realQuery; console.warn = realWarn; }
+	return { registered, released, warnings, thrown };
+}
+
+// --- §八 1–2：注册形状（NF-1 / NF-2 的「服务缺席 ⇒ 零注册零告警」那一半） -----
+const actAbsent = activitiesEnv({ absent: true });
+const actWaiting = activitiesEnv({ injectNeverFires: true });
+const actInjectless = activitiesEnv({ noInject: true });
+check("§八 1 服务缺席（0.2.2-rc.5 那种壳）⇒ sessionPanelActivities.register **零调用**、console.warn **零调用**、apply 不抛 —— 静默不注册（NF-1 / US-3）",
+	actAbsent.registered.length === 0 && actAbsent.warnings.length === 0 && actAbsent.thrown === null);
+check("§八 1 服务缺席的另一种形态（cordis 的真实形状：注入回调永不触发）⇒ 同样零注册零告警、apply 照常跑完",
+	actWaiting.registered.length === 0 && actWaiting.warnings.length === 0 && actWaiting.thrown === null);
+check("§八 1 连 ctx.inject 都没有的壳 ⇒ 不抛、零注册、零告警（活动段缺席不牵连任何其它面）",
+	actInjectless.registered.length === 0 && actInjectless.warnings.length === 0 && actInjectless.thrown === null);
+const actEnv = activitiesEnv();
+const actTodos = actEnv.registered[0];
+const actRoster = actEnv.registered[1];
+check("§八 2 服务在场 ⇒ **恰两次** register、零告警",
+	actEnv.registered.length === 2 && actEnv.warnings.length === 0 && actEnv.thrown === null);
+check("§八 2 两段的 id / order / showOnIsland 与 §6.1 表逐字一致（team-link-todos=240、team-link-roster=241，两段都 showOnIsland:false）—— 顺序即「先看要我做啥，再看名册」",
+	actTodos !== undefined && actTodos.id === "team-link-todos" && actTodos.order === 240 && actTodos.showOnIsland === false
+		&& actRoster !== undefined && actRoster.id === "team-link-roster" && actRoster.order === 241 && actRoster.showOnIsland === false
+		&& typeof actTodos.observe === "function" && typeof actRoster.observe === "function");
+check("§6.1/§6.4 段标题是**静态**的（宿主契约 `title: () => string` 不带 sessionId，数据到达不会刷新标题）: title() 给出本插件字典里的段名、两次调用同值，且确实是文案不是 key 名",
+	typeof actTodos.title === "function" && actTodos.title() === tZh("activitiesTodos") && actTodos.title() === actTodos.title()
+		&& typeof actRoster.title === "function" && actRoster.title() === tZh("activitiesRoster")
+		&& tZh("activitiesTodos") !== "activitiesTodos" && tZh("activitiesRoster") !== "activitiesRoster");
+
+// --- §八 3：把一份宿主载荷喂给两段，逐条对 §6.3 / §6.4 的表 -------------------
+/** 一份**照 §6.2 结构化行契约**的载荷：团队三轮（现任/同伴/空缺）、一条指向我的换届、
+ *  一条指向别人的换届、三个看门狗（到期 / 未到期 / 别人的）、七类台账行（覆盖「分配给我」的每条判据）。
+ *  ★ `ok: true` 是载荷的**判别字段**：读面 `readPanelState` 只把 `data.ok === true` 认成 `ready`，
+ *  宿主 `buildPanelPayload` 的返回里它恒为 true。缺了它，假 fetch 的「HTTP 200 成功」会被如实读成
+ *  「不可用的响应」—— 退避用例的「成功那一拍」就不再是成功（Stage 2 的归因即此，见交付报告）。 */
+const actPayload = {
+	ok: true,
+	teams: {
+		present: true,
+		lines: ["- alpha — 段行"],
+		roles: [
+			{ team: "alpha", role: "coordinator", current: "session-me" },
+			{ team: "alpha", role: "worker", current: "session-peer-1" },
+			{ team: "alpha", role: "reviewer", current: null },
+			{ team: "beta", role: "coordinator", current: "session-peer-2" }
+		]
+	},
+	pending: {
+		present: true,
+		lines: ["- 换届段行"],
+		rows: [
+			{ team: "alpha", role: "coordinator", current: "session-me", successor: "session-next-abcdef12", expiresAt: actNow + 600000 },
+			{ team: "beta", role: "coordinator", current: "session-peer-2", successor: "session-other-successor", expiresAt: actNow + 600000 }
+		]
+	},
+	watchdogs: {
+		present: true,
+		lines: ["- 看门狗段行"],
+		rows: [
+			{ id: "wd-expired", team: "alpha", watcher: "session-me", targets: ["session-peer-1234abcd"], silentMinutes: 10, expiresAt: actNow - 1000 },
+			{ id: "wd-live", team: "alpha", watcher: "session-me", targets: ["session-peer-1"], silentMinutes: 10, expiresAt: actNow + 3600000 },
+			{ id: "wd-theirs", team: "beta", watcher: "session-peer-2", targets: ["session-peer-1"], silentMinutes: 10, expiresAt: actNow - 1000 }
+		]
+	},
+	tasksTail: {
+		present: true,
+		lines: [],
+		derived: [],
+		rows: [
+			{ team: "alpha", task: "t-1", author: "session-me", kind: "plan", seq: 1, time: actIso(1) },
+			{ team: "alpha", task: "t-1", author: "session-me", kind: "claim", seq: 2, time: actIso(2) },
+			{ team: "alpha", task: "t-2", author: "session-me", kind: "block", seq: 3, time: actIso(3) },
+			{ team: "alpha", task: "t-3", author: "session-me", kind: "plan", seq: 4, time: actIso(4) },
+			{ team: "alpha", task: "t-4", author: "session-me", kind: "claim", seq: 5, time: actIso(5) },
+			{ team: "alpha", task: "t-4", author: "session-peer-1", kind: "done", seq: 6, time: actIso(6) },
+			{ team: "alpha", task: "t-5", author: "session-peer-1", kind: "claim", seq: 7, time: actIso(7) },
+			{ team: "alpha", task: "t-6", author: "session-me", kind: "claim", seq: 8, time: actIso(8) },
+			{ team: "alpha", task: "t-6", author: "session-peer-1", kind: "retract", seq: 9, time: actIso(9) },
+			{ team: "alpha", task: "t-7", author: "session-me", kind: "claim", seq: 10, time: actIso(10) },
+			{ team: "alpha", task: "t-7", author: "session-peer-1", kind: "dispute", seq: 11, time: actIso(11) }
+		]
+	},
+	sessions: { present: true, lines: [], rows: [], tail: [], page: null },
+	inbox: {
+		present: true,
+		lines: [],
+		rows: [{ task: "t-9", team: "alpha", sender: "session-peer-1", time: actNow - 5 * 60000, text: "请复核 §3 的行号" }]
+	}
+};
+const actReady = (payload) => ({ phase: "ready", payload: payload, reason: "" });
+const actItemsOf = (kind, payload, sessionId = "session-me", now = actNow) => actT.panelFeedItems(kind, actReady(payload), sessionId, tZh, now);
+const actTexts = (items) => items.map((item) => item.text);
+const actTodosItems = actItemsOf("todos", actPayload);
+check("§八 3 / §6.3 四类来源逐条对号: 待办段 = 换届(等我确认)=attention ＋ 收件(定向给我且尚无反应)=attention ＋ 看门狗(已到期)=waiting ＋ 台账(分配给我) —— 共 7 条，别人的换届/未到期看门狗/别人的任务都不进来",
+	actTodosItems.length === 7
+		&& actTodosItems.filter((item) => item.status === "attention").length === 2
+		&& actTodosItems.filter((item) => item.status === "waiting").length === 3
+		&& actTodosItems.filter((item) => item.status === "running").length === 2
+		&& actTodosItems.every((item) => item.id.indexOf("alpha") !== -1 || item.id.indexOf("wd-expired") !== -1 || item.id.indexOf(":inbox:") !== -1));
+check("§6.3 文案逐字: 「等你确认的换届：<team>/<role>（继任者 <id 后 8 位>）」—— 继任者只留**后 8 位**（session-next-abcdef12 ⇒ abcdef12），完整 id 留在悬停卡里",
+	actTexts(actTodosItems).indexOf("等你确认的换届：alpha/coordinator（继任者 abcdef12）") !== -1
+		&& JSON.stringify(actTodosItems[0].details?.description ?? []).indexOf("session-next-abcdef12") !== -1);
+check("§6.3 文案逐字: 「<team>：<摘要>（<相对时间>）」—— 收件那一类带团队与相对时间；摘要超长时按码点截断并**标注**省略了多少（只改显示）",
+	actTexts(actTodosItems).indexOf("alpha：请复核 §3 的行号（5分钟）") !== -1
+		&& (() => {
+			const long = JSON.parse(JSON.stringify(actPayload));
+			long.inbox.rows[0].text = "长".repeat(60);
+			const item = actItemsOf("todos", long).find((entry) => entry.id.indexOf(":inbox:") !== -1);
+			return item !== undefined && item.text.indexOf("长".repeat(40) + "…（已省略 20 字符）") !== -1;
+		})());
+check("§6.3 文案逐字: 「<team> 看门狗 → <target 后 8 位>：已到期」—— 未到期的注册**不**打扰（§6.3 只收「已过 expiresAt」那一条），别人的看门狗也不进我的待办",
+	actTexts(actTodosItems).indexOf("alpha 看门狗 → 1234abcd：已到期") !== -1
+		&& !actTodosItems.some((item) => item.id.indexOf("wd-live") !== -1 || item.id.indexOf("wd-theirs") !== -1));
+check("§6.2 / §6.3 「分配给我」口径逐条: claim(我) ⇒ running；block(我) ⇒ waiting；只有 plan(我) ⇒ waiting；**done / retract 收尾**的不进（属已结束）；别人主张的不进；dispute 不结束任务（我的 claim 仍在 running）",
+	actTodosItems.filter((item) => item.status === "running").map((item) => item.id).sort().join(",") === "team-link-todos:task:alpha/t-1,team-link-todos:task:alpha/t-7"
+		&& actTodosItems.filter((item) => item.status === "waiting" && item.id.indexOf(":task:") !== -1).map((item) => item.id).sort().join(",") === "team-link-todos:task:alpha/t-2,team-link-todos:task:alpha/t-3"
+		&& !actTodosItems.some((item) => item.id.indexOf("t-4") !== -1 || item.id.indexOf("t-5") !== -1 || item.id.indexOf("t-6") !== -1));
+check("§6.3 台账项文案形状「<team> t-<n> <一句话>」: 一行给出团队、任务号与**最后一条主张**的 kind（★ 如实：D6-A 的契约没有台账正文列，所以「一句话」只能由 kind/时间/作者组成，不从别处抠正文）",
+	(() => {
+		const item = actTodosItems.find((entry) => entry.id === "team-link-todos:task:alpha/t-1");
+		return item !== undefined && item.text.indexOf("alpha t-1") === 0 && item.text.indexOf("claim") !== -1 && item.text.indexOf("（") !== -1;
+	})());
+check("§八 3 边界①：超过 20 条 ⇒ 只留 20 条 ＋ **末尾一条汇总项**「另有 N 条待办」（不静默丢行）",
+	(() => {
+		const many = JSON.parse(JSON.stringify(actPayload));
+		many.pending.rows = [];
+		many.inbox.rows = [];
+		many.watchdogs.rows = [];
+		many.tasksTail.rows = [];
+		for (let index = 1; index <= 25; index += 1) many.pending.rows.push({ team: "alpha", role: "role-" + index, current: "session-me", successor: "s-" + index, expiresAt: actNow + 600000 });
+		const items = actItemsOf("todos", many);
+		return items.length === 21 && items[20].text === "另有 5 条待办" && items[20].status === "inactive" && items[20].id === "team-link-todos:more" && items.filter((item) => item.id === "team-link-todos:more").length === 1;
+	})());
+check("§八 3 边界②：名册 n=0 且 m>0 ⇒ **0 项**（宿主对空段连标题都不画 ⇒ 「全员正常」时整段安静消失，不占位、不发光）",
+	(() => {
+		const quiet = JSON.parse(JSON.stringify(actPayload));
+		quiet.pending.rows = quiet.pending.rows.filter((row) => row.current !== "session-me");
+		return actItemsOf("roster", quiet).length === 0;
+	})());
+const actRosterItems = actItemsOf("roster", actPayload);
+check("§八 3 / §6.4 名册: 汇总放**第一行**（「<n> 人需关注（另 <m> 人在跑/空闲）」）、只列有问题的（等你确认 ⇒ attention），n/m 与载荷对得上（1 条待确认、3 位在位成员 ⇒ 另 2 人）",
+	actRosterItems.length === 2 && actRosterItems[0].id === "team-link-roster:summary"
+		&& actRosterItems[0].text === "1 人需关注（另 2 人在跑/空闲）"
+		&& actRosterItems[1].status === "attention" && actRosterItems[1].text === "alpha/coordinator：等你确认换届（继任者 abcdef12）"
+		&& JSON.stringify(actRosterItems[1].details?.description ?? []).indexOf("session-me") !== -1);
+check("§6.4 名册项把**完整会话 id** 放进悬停卡（行内只有 8 位）：details 里同时有现任与继任者的完整 id",
+	(() => {
+		const text = JSON.stringify(actRosterItems[1]?.details ?? {});
+		return text.indexOf("session-me") !== -1 && text.indexOf("session-next-abcdef12") !== -1;
+	})());
+const actStranger = {
+	teams: actPayload.teams,
+	pending: { present: true, lines: [], rows: actPayload.pending.rows.filter((row) => row.current !== "session-me") },
+	watchdogs: { present: true, lines: [], rows: actPayload.watchdogs.rows.filter((row) => row.watcher !== "session-me") },
+	tasksTail: { present: true, lines: [], derived: [], rows: actPayload.tasksTail.rows.filter((row) => row.author !== "session-me") },
+	sessions: actPayload.sessions,
+	inbox: { present: true, lines: [], rows: [] }
+};
+check("§八 3 边界③：这个会话不属于任何团队（载荷里没有一格指向它）⇒ **两段都 0 项** —— 不是「零团队」也不是「失败」，是「与我无关」",
+	actItemsOf("todos", actStranger, "session-outsider").length === 0 && actItemsOf("roster", actStranger, "session-outsider").length === 0);
+const actEmptyPayload = {
+	teams: { present: true, lines: ["（无团队）"], roles: [] },
+	pending: { present: true, lines: ["（无在飞换届令牌）"], rows: [] },
+	watchdogs: { present: true, lines: ["（无注册）"], rows: [] },
+	tasksTail: { present: true, lines: ["（无团队：台账不可读）"], derived: [], rows: [] },
+	sessions: { present: true, lines: [], rows: [], tail: [], page: null },
+	inbox: { present: true, lines: [], rows: [] }
+};
+check("§八 3 边界④：两段都空（无团队 / 无换届 / 无看门狗 / 无台账行 / 无收件）⇒ 两段各 0 项，且**不抛**",
+	actItemsOf("todos", actEmptyPayload).length === 0 && actItemsOf("roster", actEmptyPayload).length === 0);
+check("§八 3 边界⑤：pending 是**空数组**（不是缺席）⇒ 照常 0 项，不把「空」当成「缺字段」",
+	(() => {
+		const onlyTasks = Object.assign({}, actEmptyPayload, { tasksTail: { present: true, lines: [], derived: [], rows: actPayload.tasksTail.rows } });
+		const items = actItemsOf("todos", onlyTasks);
+		return items.length === 4 && items.every((item) => item.id.indexOf(":task:") !== -1);
+	})());
+check("§6.1 项字段白名单（红线）: 两段产出的每一项只有 id / status / text / time / details 五个字段 —— 不接 onStop（停止按钮）、不接 action（跳转）、不接 contextMenu；status 落在宿主那七个值里，id 与 text 都是非空字符串",
+	[...actTodosItems, ...actRosterItems].every((item) => {
+		const keys = Object.keys(item).sort();
+		return keys.every((key) => ["details", "id", "status", "text", "time"].indexOf(key) !== -1)
+			&& ACT_STATUSES.indexOf(item.status) !== -1
+			&& typeof item.id === "string" && item.id !== "" && typeof item.text === "string" && item.text !== ""
+			&& item.onStop === undefined && item.action === undefined && item.contextMenu === undefined;
+	}));
+
+// --- §八 4：fail-open（NF-2）------------------------------------------------
+check("§八 4 取数失败（fetch 抛 / 非 2xx / JSON 畸形 ⇒ 取数层已收敛成一条 reason）: 两段各落成**一条** failed 项，文案「团队数据不可用：<原因>」（NF-2 / US-4）",
+	(() => {
+		const state = { phase: "error", payload: null, reason: "面板路由返回 HTTP 503" };
+		const todos = actT.panelFeedItems("todos", state, "session-me", tZh, actNow);
+		const roster = actT.panelFeedItems("roster", state, "session-me", tZh, actNow);
+		return todos.length === 1 && todos[0].status === "failed" && todos[0].text === "团队数据不可用：面板路由返回 HTTP 503"
+			&& roster.length === 1 && roster[0].status === "failed" && roster[0].text === todos[0].text;
+	})());
+check("§八 4 / §6.6 载荷畸形（字段缺失 / rows 不是数组）⇒ 也是那一条 failed 项、带可读原因，**绝不抛进宿主面板**",
+	(() => {
+		const missing = { teams: actPayload.teams };
+		const wrongShape = Object.assign({}, actPayload, { pending: { present: true, lines: [], rows: "nope" } });
+		const first = actItemsOf("todos", missing);
+		const second = actItemsOf("roster", wrongShape);
+		return first.length === 1 && first[0].status === "failed" && first[0].text.indexOf("团队数据不可用：") === 0 && first[0].text.indexOf("pending") !== -1
+			&& second.length === 1 && second[0].status === "failed" && second[0].text.indexOf("rows") !== -1;
+	})());
+check("§八 4 映射异常也不外抛: 一个会抛的载荷（getter 抛）⇒ 仍是一条 failed 项，panelFeedItems 本身不抛",
+	(() => {
+		const hostile = {};
+		Object.defineProperty(hostile, "pending", { get() { throw new Error("boom"); }, enumerable: true });
+		const items = actT.panelFeedItems("todos", { phase: "ready", payload: hostile, reason: "" }, "session-me", tZh, actNow);
+		return items.length === 1 && items[0].status === "failed" && items[0].text.indexOf("boom") !== -1;
+	})());
+check("§八 3 客户端**不重算**（W2/W6 红线的客户端一半）: 待办/名册的映射只读载荷里的结构化行 —— bundle 里一个 verdict、一行活性文本都不解析（源码里没有 readSurface / 活性 / verdict 的读法），也不新增一次面读",
+	!SOURCE.includes("readSurface") && !SOURCE.includes("livenessLine") && !SOURCE.includes("verdict="));
+
+// --- §八 5：轮询生命周期（假定时器）------------------------------------------
+/** 假定时器：把 window.setTimeout / clearTimeout 换成可驱动的表。 */
+function actFakeTimers() {
+	const scheduled = [];
+	const original = { setTimeout: windowStub.setTimeout, clearTimeout: windowStub.clearTimeout };
+	windowStub.setTimeout = (fn, ms) => { const entry = { id: scheduled.length + 1, fn, ms, cancelled: false, ran: false }; scheduled.push(entry); return entry.id; };
+	windowStub.clearTimeout = (id) => { const entry = scheduled.filter((item) => item.id === id)[0]; if (entry !== undefined) entry.cancelled = true; };
+	return {
+		scheduled,
+		pending: () => scheduled.filter((entry) => !entry.cancelled && !entry.ran),
+		runNext() { const next = scheduled.filter((entry) => !entry.cancelled && !entry.ran)[0]; if (next === undefined) return false; next.ran = true; next.fn(); return true; },
+		stop() {
+			windowStub.setTimeout = original.setTimeout;
+			if (original.clearTimeout === undefined) delete windowStub.clearTimeout;
+			else windowStub.clearTimeout = original.clearTimeout;
+		}
+	};
+}
+/** 可见性通道的桩：documentStub 上装一对监听器（真浏览器同名同语义）。 */
+const actVisibilityListeners = new Set();
+documentStub.addEventListener = (name, fn) => { if (name === "visibilitychange") actVisibilityListeners.add(fn); };
+documentStub.removeEventListener = (name, fn) => { if (name === "visibilitychange") actVisibilityListeners.delete(fn); };
+documentStub.visibilityState = "visible";
+const actFireVisibility = () => { for (const fn of [...actVisibilityListeners]) fn(); };
+const actFetchLog = [];
+function actFetchStub(mode) {
+	return (url) => {
+		actFetchLog.push(String(url));
+		const state = typeof mode === "function" ? mode(actFetchLog.length) : mode;
+		if (state === "reject") return Promise.reject(new Error("network down"));
+		const status = typeof state === "number" ? state : 200;
+		return Promise.resolve({ status, ok: status === 200, text: () => Promise.resolve(status === 200 ? JSON.stringify(actPayload) : "boom") });
+	};
+}
+const actTimers = actFakeTimers();
+windowStub.fetch = actFetchStub();
+actFetchLog.length = 0;
+const actFeed1 = actT.makePanelFeed("session-me");
+const actRelease1 = actFeed1.subscribe(() => {});
+check("§八 5 / §6.5 订阅即**立刻补拉一次**（面板打开 / 切会话都落在这一个入口上），且只发一次请求",
+	actFetchLog.length === 1 && actFetchLog[0] === "/team-link/panel?session=session-me");
+await settle();
+check("§八 5 / §6.5 周期 15 秒: 一拍落定后挂的是 15000ms 的定时器（不是 setInterval —— 本 bundle 里一个 setInterval 都没有）",
+	actTimers.pending().length === 1 && actTimers.pending()[0].ms === actT.PANEL_FEED_INTERVAL_MS && actT.PANEL_FEED_INTERVAL_MS === 15000 && !SOURCE.includes("setInterval"));
+actTimers.runNext();
+await settle();
+check("§八 5 第二拍: 定时器到点 ⇒ 再发一次（仍是一次渲染一次路由调用），下一拍仍是 15 秒",
+	actFetchLog.length === 2 && actTimers.pending()[0].ms === 15000);
+actRelease1();
+check("§八 5 / §6.5 订阅释放即停表: 最后一个订阅者走了 ⇒ 待跑定时器归零、也不再取数 —— 「释放后 30 秒内零新请求」不是靠运气，而是表本身已经不在",
+	actTimers.pending().length === 0 && actFetchLog.length === 2);
+// 释放还要**丢弃在飞结果**：一个还没落定的响应不许在释放之后通知订阅者
+const actTimersR = actFakeTimers();
+let actResolveInFlight = null;
+windowStub.fetch = (url) => { actFetchLog.push(String(url)); return new Promise((resolve) => { actResolveInFlight = resolve; }); };
+const actFeed5 = actT.makePanelFeed("session-released");
+let actNotified = 0;
+const actRelease5 = actFeed5.subscribe(() => { actNotified += 1; });
+const actMark5 = actFetchLog.length;
+actRelease5();
+const actPendingAfterRelease = actTimersR.pending().length;
+actResolveInFlight({ status: 200, ok: true, text: () => Promise.resolve(JSON.stringify(actPayload)) });
+await settle();
+check("§八 5 / §6.5 释放后**在飞的响应被丢弃**: 订阅者不再被通知、状态回到 loading、请求数不再增加（泄漏的定时器 / 泄漏的订阅在这里必红）",
+	actPendingAfterRelease === 0 && actNotified === 0 && actFeed5.getState().phase === "loading" && actFetchLog.length === actMark5);
+// 退避：连续失败 3 次 ⇒ 60 秒；任一次成功 ⇒ 回到 15 秒
+const actTimers2 = actFakeTimers();
+let actMode = "reject";
+windowStub.fetch = (url) => {
+	actFetchLog.push(String(url));
+	if (actMode === "reject") return Promise.reject(new Error("boom"));
+	return Promise.resolve({ status: 200, ok: true, text: () => Promise.resolve(JSON.stringify(actPayload)) });
+};
+const actFeed2 = actT.makePanelFeed("session-backoff");
+const actRelease2 = actFeed2.subscribe(() => {});
+await settle();
+const actDelay1 = actTimers2.pending()[0]?.ms;
+actTimers2.runNext();
+await settle();
+const actDelay2 = actTimers2.pending()[0]?.ms;
+actTimers2.runNext();
+await settle();
+const actDelay3 = actTimers2.pending()[0]?.ms;
+actMode = "ok";
+actTimers2.runNext();
+await settle();
+const actDelay4 = actTimers2.pending()[0]?.ms;
+check("§八 5 / §6.5 失败退避: 连续失败 3 次 ⇒ 降为 60 秒（前两拍仍是 15 秒）；第 4 拍成功 ⇒ **回到 15 秒**（任一次成功即复位）",
+	actDelay1 === 15000 && actDelay2 === 15000 && actDelay3 === 60000 && actDelay4 === 15000 && actT.PANEL_FEED_BACKOFF_MS === 60000 && actT.PANEL_FEED_BACKOFF_AFTER === 3);
+actRelease2();
+// 隐藏暂停：可见性通道
+const actTimers3 = actFakeTimers();
+windowStub.fetch = actFetchStub();
+documentStub.visibilityState = "hidden";
+actFetchLog.length = 0;
+const actFeed3 = actT.makePanelFeed("session-hidden");
+const actRelease3 = actFeed3.subscribe(() => {});
+const actHiddenFetches = actFetchLog.length;
+const actHiddenTimer = actTimers3.pending()[0]?.ms;
+actTimers3.runNext();
+const actHiddenFetchesAfterTick = actFetchLog.length;
+documentStub.visibilityState = "visible";
+actFireVisibility();
+check("§八 5 / §6.5 页面隐藏 ⇒ **暂停**（不取数，定时器仍在）；恢复可见 ⇒ **立刻补拉一次**",
+	actHiddenFetches === 0 && actHiddenTimer === 15000 && actHiddenFetchesAfterTick === 0 && actFetchLog.length === 1);
+actRelease3();
+documentStub.visibilityState = "visible";
+// 切会话：旧表停、新表立刻补拉一次
+const actTimers4 = actFakeTimers();
+actFetchLog.length = 0;
+const actPairTodos = actTodos.observe("session-a");
+const actPairRoster = actRoster.observe("session-a");
+const actReleaseA1 = actPairTodos.subscribe(() => {});
+const actReleaseA2 = actPairRoster.subscribe(() => {});
+await settle();
+const actSessionARequests = actFetchLog.filter((url) => url.indexOf("session-a") !== -1).length;
+const actSessionATimers = actTimers4.pending().length;
+actReleaseA1();
+actReleaseA2();
+const actTimersAfterSwitch = actTimers4.pending().length;
+const actPairTodosB = actTodos.observe("session-b");
+const actReleaseB = actPairTodosB.subscribe(() => {});
+check("§八 5 / §6.5 两段共享一次 fetch（同一会话两段各订阅 ⇒ 只发一次）；**切会话**后旧会话的计时器已停（零待跑）、新会话**立刻补拉一次**（URL 换成新会话）",
+	actSessionARequests === 1 && actSessionATimers === 1 && actTimersAfterSwitch === 0
+		&& actFetchLog[actFetchLog.length - 1] === "/team-link/panel?session=session-b");
+await settle();
+actReleaseB();
+check("§八 5 释放之后**没有任何待跑定时器**（不止是「不再取数」——表本身已经不在），且订阅者归零",
+	actTimers4.pending().length === 0);
+
+// 收尾：把全局桩还原（后面没有别的断言了，但保持收尾干净）
+windowStub.setTimeout = setTimeout;
+delete windowStub.clearTimeout;
+windowStub.fetch = undefined;
+documentStub.visibilityState = "visible";
+delete documentStub.addEventListener;
+delete documentStub.removeEventListener;
+
 console.log("");
 if (failures === 0) console.log("ALL PASS");
 else console.log(`${failures} FAILURE(S)`);

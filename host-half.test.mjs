@@ -18,6 +18,10 @@ import * as qRotation from "./lib/rotation.js";
 // ★ 批 V（2026-11-04）：确认框归一器走**模块命名空间**读 —— 旧实现里这个导出不存在，具名 import 会在
 // 链接期失败、把「修复前红相」变成「整套件跑不起来」（本仓明令禁止的假红）。
 import * as qShared from "./lib/shared.js";
+// ★ 批 2a · Stage 3：两个域档的命名空间读数面 —— 面板载荷新增的结构化行要与**同一个**渲染器 /
+// 同一个解析器逐字对照（「既有 lines 一个字节不改」那条判据读的是真函数，不是手抄的一份期望字符串）。
+import * as rsSurface from "./lib/read-surface.js";
+import * as qLedger from "./lib/ledger.js";
 
 let failures = 0;
 /** Assertions executed in this run, printed at the end so the README figure is
@@ -16901,6 +16905,103 @@ const pnInboxAnonCall = await pnCallOn(pnInboxEnv, "");
 check("§6.2 收件段三态③（无会话身份）: ?session= 缺席 ⇒ present:false ＋ unavailable.reason 点名「会话身份」（与 sessions 段同一句降级：面板不猜「我是谁」、不用空数据算读数）",
 	pnInboxAnonCall.json?.inbox?.present === false && typeof pnInboxAnonCall.json?.inbox?.unavailable?.reason === "string"
 		&& pnInboxAnonCall.json.inbox.unavailable.reason.includes("会话身份"));
+
+// ===========================================================================
+// 批 2a · Stage 3（设计档 docs/2026-12-13-panel-activities-design.md §6.2 的「结构化行契约（D6 裁决 A）」）：
+// 面板载荷的四组**加性**结构化行 ——
+//   teams.roles[{team,role,current}] · pending.rows[{team,role,current,successor,expiresAt}]
+//   watchdogs.rows[{id,team,watcher,targets,silentMinutes,expiresAt}] · tasksTail.rows[{team,task,author,kind,seq,time}]
+// 两条并行钉住：
+//   ① **键集只增不改** —— 既有 present / lines / derived 三个键一个不少，新加的只有那一个新键；
+//   ② **既有文本逐字不变** —— 四段的 lines / tasksTail.derived 与状态卡 / team_read 读的是同一批渲染器
+//      （跨读面逐字对照 ＋ 按盘上那份文件重算台账尾），结构化行没有改写任何一个字节。
+// 零额外 IO：那一次渲染的面读数仍恰 13（会话池 12 ＋ 调用方自己 1）；四组行全部来自 policy.get()
+// 与本轮**已经在读**的那份 tasks.md ⇒ 不读第二遍文件、不读会话面（NF-3 的有界开销）。
+// ★ 这是设计档 §八 第 3 条的前半（「载荷喂入」的服务端那一半）；客户端映射在 client-half 里判。
+// ===========================================================================
+const s3RowsOnDisk = [];
+for (let index = 1; index <= 25; index += 1) {
+	const kind = index % 4 === 0 ? "claim" : index % 4 === 1 ? "plan" : index % 4 === 2 ? "block" : "done";
+	const author = index % 2 === 0 ? "session-wb" : "session-self";
+	const stamp = new Date(Date.UTC(2026, 8, 26, 21, 10, index)).toISOString();
+	s3RowsOnDisk.push(`${index} | ${stamp} | ${author} | ${kind} | t-${index} | 第 ${index} 件事`);
+}
+// 25 行 > 窗口 20：末 20 条是 t-6…t-25，前 5 条**不进** rows（窗口是硬界，不是全量转储）。
+const s3TasksText = s3RowsOnDisk.join("\n") + "\n";
+await writeFile(pnTasksPath, s3TasksText, "utf8");
+const s3Env = pnSetup();
+await waitForChain(s3Env, 1);
+const s3Mark = s3Env.query.surfaceReads.length;
+const s3Call = await pnCallOn(s3Env, "?session=session-self");
+const s3Reads = s3Env.query.surfaceReads.length - s3Mark;
+const s3Json = s3Call.json;
+const s3Keys = (value) => (value === null || value === undefined || typeof value !== "object" ? [] : Object.keys(value).sort());
+const s3Roles = Array.isArray(s3Json?.teams?.roles) ? s3Json.teams.roles : [];
+const s3Pending = Array.isArray(s3Json?.pending?.rows) ? s3Json.pending.rows : [];
+const s3Watch = Array.isArray(s3Json?.watchdogs?.rows) ? s3Json.watchdogs.rows : [];
+const s3Tasks = Array.isArray(s3Json?.tasksTail?.rows) ? s3Json.tasksTail.rows : [];
+const s3WatchSeed = pnSeedDoc.policy.watchdogs[0];
+const s3PendingSeed = pnTeamRow.roles[0].pending;
+check("§6.2 ★ 键集**只增不改**: 四段各自的键集 = 既有键 ＋ 恰好那一个新键（teams: present/lines/roles；pending 与 watchdogs: present/lines/rows；tasksTail: present/lines/derived/rows）—— 既有 present / lines / derived 三个键一个不少，多出来的只有设计档那一组结构化行",
+	sameJson(s3Keys(s3Json?.teams), ["lines", "present", "roles"])
+		&& sameJson(s3Keys(s3Json?.pending), ["lines", "present", "rows"])
+		&& sameJson(s3Keys(s3Json?.watchdogs), ["lines", "present", "rows"])
+		&& sameJson(s3Keys(s3Json?.tasksTail), ["derived", "lines", "present", "rows"]));
+check("§6.2 teams.roles: 每个 (团队, 角色) 一行、字段恰 {team, role, current}；现任给**会话 id 原值**、空缺角色给 null（不冒充一个 id、也不给一个空串）",
+	s3Roles.length === 2 && sameJson(s3Keys(s3Roles[0]), ["current", "role", "team"])
+		&& s3Roles[0].team === PN_TEAM && s3Roles[0].role === "coordinator" && s3Roles[0].current === "session-self"
+		&& sameJson(s3Keys(s3Roles[1]), ["current", "role", "team"])
+		&& s3Roles[1].role === "worker" && s3Roles[1].current === null);
+check("§6.2 pending.rows: 字段恰 {team, role, current, successor, expiresAt} —— current 是**现任会话**（§6.3「换届在等我确认」就判这一格）、successor 是继任者会话、expiresAt 是**毫秒数**（不是 toLocaleString 的本地化串：客户端判到期不许靠解析人类可读时间）",
+	s3Pending.length === 1 && sameJson(s3Keys(s3Pending[0]), ["current", "expiresAt", "role", "successor", "team"])
+		&& s3Pending[0].team === PN_TEAM && s3Pending[0].role === "coordinator"
+		&& s3Pending[0].current === "session-self" && s3Pending[0].successor === "session-pn-next"
+		&& typeof s3Pending[0].expiresAt === "number" && s3Pending[0].expiresAt === s3PendingSeed.expiresAt);
+check("§6.2 watchdogs.rows: 字段恰 {id, team, watcher, targets, silentMinutes, expiresAt} —— watcher 是观察者会话（登记归属）、targets 是数组、silentMinutes 是阈值分钟、expiresAt 是**毫秒数**",
+	s3Watch.length === 1 && sameJson(s3Keys(s3Watch[0]), ["expiresAt", "id", "silentMinutes", "targets", "team", "watcher"])
+		&& s3Watch[0].id === "wd-panel" && s3Watch[0].team === PN_TEAM && s3Watch[0].watcher === "session-self"
+		&& Array.isArray(s3Watch[0].targets) && s3Watch[0].targets.join(",") === s3WatchSeed.targets.join(",")
+		&& s3Watch[0].silentMinutes === s3WatchSeed.silentMinutes
+		&& typeof s3Watch[0].expiresAt === "number" && s3Watch[0].expiresAt === s3WatchSeed.expiresAt);
+check("§6.2 tasksTail.rows: **每队末 20 条解析行**（盘上 25 行 ⇒ rows 恰 20 行、从 t-6 起；t-1…t-5 不进窗口）、字段恰 {team, task, author, kind, seq, time}（seq 是数字、time 是台账行自己那一列 ISO **原文**：事实源不在这里换算时区）",
+	rsSurface.PANEL_TASKS_ROWS_WINDOW === 20 && s3Tasks.length === 20
+		&& sameJson(s3Keys(s3Tasks[0]), ["author", "kind", "seq", "task", "team", "time"])
+		&& s3Tasks.every((row) => row.team === PN_TEAM && typeof row.seq === "number" && typeof row.author === "string" && typeof row.kind === "string" && typeof row.time === "string")
+		&& s3Tasks[0].task === "t-6" && s3Tasks[0].seq === 6 && s3Tasks[0].kind === "block" && s3Tasks[0].author === "session-wb"
+		&& s3Tasks[0].time === s3RowsOnDisk[5].split(" | ")[1]
+		&& s3Tasks[19].task === "t-25" && s3Tasks[19].seq === 25 && !s3Tasks.some((row) => row.task === "t-1"));
+const s3Status = String(await s3Env.tool("team_link_status").execute({ team: PN_TEAM }, execFor(s3Env.senderAgent)));
+const s3StatusLines = s3Status.split("\n");
+check("§6.2 ★ 既有 lines **逐字不变**（跨读面同源对照）: teams / pending / watchdogs 三段 lines 里的**每一行**都逐字出现在 team_link_status（状态卡）里 —— 两处读的是同一批渲染器（teamRoleLines / pendingLines / watchdogLines），加结构化行没有改写任何一个字节；且这三段确实说出了本夹具的事实（现任 / 空缺 / 继任者 / 看门狗 id），不是「两边都空所以相等」",
+	["teams", "pending", "watchdogs"].every((key) => {
+		const lines = s3Json?.[key]?.lines;
+		return Array.isArray(lines) && lines.length > 0 && lines.every((line) => s3StatusLines.includes(line));
+	})
+		&& (s3Json?.teams?.lines ?? []).some((line) => line.includes("角色 coordinator：现任 session-self"))
+		&& (s3Json?.pending?.lines ?? []).some((line) => line.includes("继任者 session-pn-next"))
+		&& (s3Json?.watchdogs?.lines ?? []).some((line) => line.includes("wd-panel")));
+const s3DiskRows = qLedger.blackboardLines(s3TasksText);
+const s3ExpectedTail = [
+	`- ${PN_TEAM}/tasks.md：共 ${s3DiskRows.length} 行，显示 ${rsSurface.STATUS_TASKS_TAIL_DEFAULT} 条 · baseHash=${qLedger.blackboardHash(s3TasksText)}（仅供参考/审计：tasks 只追加、不接受 baseHash 参数）`,
+	...s3DiskRows.slice(-rsSurface.STATUS_TASKS_TAIL_DEFAULT).map((row) => "    " + rsSurface.forDisplay(row)),
+];
+check("§6.2 ★ 台账尾 lines **逐字不变**（按盘上那份文件重算）: 段头（共 N 行 / 显示 5 条 / baseHash）＋ 末 5 条原始行（同一个 forDisplay 截断）与载荷里的 lines **逐行相等**；派生行同样等于 teamDerivedLines(tasksDerivedLines(rows)) 那一份字节",
+	sameJson(s3Json?.tasksTail?.lines, s3ExpectedTail)
+		&& sameJson(s3Json?.tasksTail?.derived, rsSurface.teamDerivedLines(PN_TEAM, rsSurface.tasksDerivedLines(s3DiskRows)))
+		&& s3DiskRows.length === 25 && (s3Json?.tasksTail?.derived ?? []).length > 0
+		&& (s3Json?.tasksTail?.lines ?? []).length === 1 + rsSurface.STATUS_TASKS_TAIL_DEFAULT);
+check("§6.2 零额外 IO（结构化行不新增一次读）: 这一次渲染的 readSurface 仍恰 13 次（会话池 12 ＋ 调用方自己 1 —— 与 §八 第 3 条 / W7 的裁决 B 同一读数），而四组结构化行都已就位 ⇒ 它们全部来自 policy.get() 与本轮**已经在读**的那份 tasks.md",
+	s3Reads === 13 && s3Roles.length > 0 && s3Pending.length > 0 && s3Watch.length > 0 && s3Tasks.length === 20);
+const s3EmptyEnv = pnSetup({ policySeed: policyDoc({ teams: [] }) });
+await waitForChain(s3EmptyEnv, 1);
+const s3EmptyJson = (await pnCallOn(s3EmptyEnv, "?session=session-self")).json;
+check("§6.2 空态（无团队）: 四段 lines 仍是各自的「无 …」句（逐字），三组 rows / roles 是**空数组**而不是 undefined —— 加性字段在空态也如实存在（客户端因此不必把「缺字段」与「没有东西」混为一谈）",
+	sameJson(s3EmptyJson?.teams?.lines, ["（无团队：用 team_link_roster action=upsert-team 创建，团队名 [a-z0-9-]+）"])
+		&& sameJson(s3EmptyJson?.pending?.lines, ["（无在飞换届令牌）"])
+		&& sameJson(s3EmptyJson?.watchdogs?.lines, ["（无注册）"])
+		&& sameJson(s3EmptyJson?.tasksTail?.lines, ["（无团队：台账不可读 —— 先用 team_link_roster action=upsert-team 建队）"])
+		&& sameJson(s3EmptyJson?.teams?.roles, []) && sameJson(s3EmptyJson?.pending?.rows, [])
+		&& sameJson(s3EmptyJson?.watchdogs?.rows, []) && sameJson(s3EmptyJson?.tasksTail?.rows, []));
 
 rmTestRoot();
 
