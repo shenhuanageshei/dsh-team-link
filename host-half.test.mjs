@@ -8876,8 +8876,8 @@ check("B/U12 零回归（rotate / recover）: 两个工具的动词闭集锁定�
 		//   两个动词的顺序与 recover 的闭集一字未动。
 		&& rgEnv.tool("team_link_rotate").parameters.properties.action.enum.join(",") === "prepare,claim,prepare-batch"
 		&& rgEnv.tool("team_link_recover").parameters.properties.action.enum.join(",") === "revive,reappoint");
-check("B/U12 只动两个键: 切档只改 mode / leadSessionId —— 团队行的键集恰是规范形状（多出来的正是那两个），roles / policy / workspace / createdAt 逐字节不变",
-	Object.keys(smOk.ns.data.teams[0]).sort().join(",") === "createdAt,leadSessionId,mode,name,policy,roles,rotationBackup,rotationBackups,workspace"
+check("B/U12 只动两个键: 切档只改 mode / leadSessionId —— 团队行的键集恰是规范形状（多出来的正是那两个；★ D7 起另有 alerting 一项提醒设置），roles / policy / workspace / createdAt 逐字节不变",
+	Object.keys(smOk.ns.data.teams[0]).sort().join(",") === "alerting,createdAt,leadSessionId,mode,name,policy,roles,rotationBackup,rotationBackups,workspace"
 		&& JSON.stringify(smOk.ns.data.teams[0].policy) === JSON.stringify({ writer: "coordinator" })
 		&& smOk.ns.data.teams[0].roles.length === 1 && smOk.ns.data.teams[0].roles[0].current === "session-self");
 
@@ -16945,8 +16945,8 @@ const s3Watch = Array.isArray(s3Json?.watchdogs?.rows) ? s3Json.watchdogs.rows :
 const s3Tasks = Array.isArray(s3Json?.tasksTail?.rows) ? s3Json.tasksTail.rows : [];
 const s3WatchSeed = pnSeedDoc.policy.watchdogs[0];
 const s3PendingSeed = pnTeamRow.roles[0].pending;
-check("§6.2 ★ 键集**只增不改**: 四段各自的键集 = 既有键 ＋ 恰好那一个新键（teams: present/lines/roles；pending 与 watchdogs: present/lines/rows；tasksTail: present/lines/derived/rows）—— 既有 present / lines / derived 三个键一个不少，多出来的只有设计档那一组结构化行",
-	sameJson(s3Keys(s3Json?.teams), ["lines", "present", "roles"])
+check("§6.2 ★ 键集**只增不改**: 四段各自的键集 = 既有键 ＋ 加性新键（teams: present/lines/roles ＋ **D7 的 members/alerting**；pending 与 watchdogs: present/lines/rows；tasksTail: present/lines/derived/rows）—— 既有 present / lines / derived 三个键一个不少，多出来的只有结构化行与 D7 的两组",
+	sameJson(s3Keys(s3Json?.teams), ["alerting", "lines", "members", "present", "roles"])
 		&& sameJson(s3Keys(s3Json?.pending), ["lines", "present", "rows"])
 		&& sameJson(s3Keys(s3Json?.watchdogs), ["lines", "present", "rows"])
 		&& sameJson(s3Keys(s3Json?.tasksTail), ["derived", "lines", "present", "rows"]));
