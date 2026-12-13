@@ -131,7 +131,7 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 | 数据来源（panel 载荷） | 活动项状态 | 文案形状 |
 | --- | --- | --- |
 | `pending.rows` 里 `current === 我` | `attention` | 「等你确认的换届：<team>/<role>（继任者 <id 后 8 位>）」 |
-| `inbox` 段里定向发给我、尚无反应的项（D5-B 新增） | `attention` | 「<team>：<摘要（截断 40 字）>（<相对时间>）」 |
+| `inbox` 段里定向发给我、尚无反应的项（D5-B 新增） | `attention` | 「<team>：<摘要（**服务端已截到 80 码点并标注省略数；客户端不再二次截断**）>（<相对时间>）」 |
 | `watchdogs.rows` 里 `expiresAt` 已过（或 `silentMinutes` 接近阈值） | `waiting` | 「<team> 看门狗 → <target 后 8 位>：已静默 <n> 分钟／已到期」 |
 | `tasksTail.rows` 里「分配给我」的任务（口径见 §6.2） | `running` / `waiting` | 「<team> t-<n> <一句话>」 |
 
@@ -185,7 +185,7 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 6. 滚动容器：`[data-scroll-owner="session-tools"]` **恰一个**，且 `.dshsl-pn` 与 `.dshsl-st-list` **都**没有 `max-height`（§5.1；评审 🔵#7 要求两个选择器都查）；
 7. 落点行五态：新形态出现且含路径，旧四态逐字不变（§5.2）；
 8. 旧入口（侧栏「会话工具」）照旧可开、旧面板照旧渲染 —— **US-3 的这条按夹具级验收即可，不再补真机项**（口径显式声明，评审 🔵#7）；
-9. `node client-half.test.mjs` → `ALL PASS` / `assertion total: 347 (failed: 0)` / EXIT=0；`node host-half.test.mjs` → `ALL PASS` / `assertion total: 1830 (failed: 0)` / EXIT=0（**批 2a 收官实跑读数**：host 1814→1830（+16）、client 310→347（+37），累计 3 轮全部由父侧亲跑复核）。
+9. `node client-half.test.mjs` → `ALL PASS` / `assertion total: 356 (failed: 0)` / EXIT=0；`node host-half.test.mjs` → `ALL PASS` / `assertion total: 1830 (failed: 0)` / EXIT=0（**批 2a 收官实跑读数**：host 1814→1830（+16）、client 310→**356**（+46）；累计 4 轮，父侧每轮亲跑复核）。
 
 **被授权的既有断言改动（闭集，全批只有这 5 处；其余一字不改）**：
 
@@ -196,6 +196,10 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 | 3 | `host-half` W7 第一条：标签措辞 | 「恰 12 次」→「恰 13 次（会话池 12 ＋ 调用方自己 1）」 | 裁决 B |
 | 4 | `host-half` 🔵#3 负相：no-register 那一栏 | `⚠ 存储：仅进程内存（重启即失）—— 原因：no-register` → `存储：尚无数据（首次写入会落盘到 <绝对路径>）` | §七（本节早就写明「随文案改准」） |
 | 5 | `client-half` 可读性① ＋ §4.3.2 文档顺序 | 上限从 `.dshsl-pn` 改判到唯一滚动容器 `.dshsl-st-scroll`；顺序期望里插入 `dshsl-st-scroll` | §5.1（单滚动区**必然**翻转这两条；用户已批准 D1） |
+| 6 | `client-half` 收件摘要那条（原锁「客户端按 40 码点二次截断」） | 改为锁「服务端 80 码点形态原样显示」 | 设计档 §九「已接受偏离 #4」（**禁止二次截断**）；把锁从错误行为挪到正确行为，不是削弱 |
+| 7 | `client-half` 名册汇总项那条（原标签「汇总放**第一行**」） | 标签改为 §6.4 位置登记口径；期望文案加入「现任 <后 8 位>」 | §6.4 位置登记（宿主排序决定位置）＋ 审计 🔵#4（项内要有成员 id 后 8 位） |
+
+> 闭集从 5 处扩到 **7 处**，后两处由审计修复轮引入、逐条追认（2026-12-13）：它们都是**行为变更的直接后果**（不是我方放宽）。
 
 **需真机眼视（0.3.0-rc.1）**：
 10. 打开会话面板看到两段，顺序为「团队待办 → 团队名册」，与状态卡一致；
