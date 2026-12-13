@@ -4,8 +4,8 @@
 >
 > 原名 `dsh-session-link-pro`（0.2.4 及之前），**GitHub 仓库已于 2026-09-18 改名为 `dsh-team-link`**（旧地址由 GitHub 自动重定向）。历史会话日志里的旧工具名 `session_link_pro_*` 与消息 id 前缀 `slp-` 保持原样——它们是取证链，不做回写。
 
-[![tests](https://img.shields.io/badge/tests-1814%20%2B%20310%20assertions-brightgreen)](#十测试)
-[![version](https://img.shields.io/badge/version-0.7.0-blue)](CHANGELOG.md)
+[![tests](https://img.shields.io/badge/tests-1831%20%2B%20362%20assertions-brightgreen)](#十测试)
+[![version](https://img.shields.io/badge/version-0.8.0-blue)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-green)](#license)
 
 Fork 自 [PwnKY/dsh-session-link](https://github.com/PwnKY/dsh-session-link)——深链复制、`/s/<id>` 打开器与深链上下文注入保留自上游；本仓库在其上长出了完整的多会话协作层。
@@ -318,6 +318,25 @@ sequenceDiagram
 | **删团队**（清掉不再需要的队） | 「这个队不要了，**从名册里删掉**」/「把 `u9-verify-1012` 清掉」 | `team_link_roster` `action=delete`（**人类确认框**；**已退役 / 没有现任协调者**的队也能删；**不删黑板文件、不动信任数据**） |
 | 归档 | 「导出这个会话」 | `team_link_export` / 头部 ⬇ |
 | **解屏蔽**（谁挡的、怎么解） | 「**别屏蔽我了**」/「这个会话怎么一直发不出来？」 | `team_link_block`（`list` 看当前屏蔽 · `unblock a=… b=…` 解一对 · `clear-legacy sender=…` 清一条旧格式记录）—— 拒绝文案里就写着这两个命令 |
+
+---
+
+## 会话面板：团队信息出现在你本来就在看的地方（0.8.0）
+
+> DSH 会话标题栏那个开关（面板图标）打开的就是**会话面板** —— 「环境 / 子智能体 / 共享任务 / 后台任务」都在那一列里。0.8.0 起，团队信息也在那儿。
+
+**两段，只对这个团队的现任成员显示**（别人的团队不会跑到你的面板上）：
+
+| 段 | 内容 | 空的时候 |
+| --- | --- | --- |
+| **团队待办** | 等你确认的换届 · 定向发给你的未读 · 已到期的看门狗 · 派给你的 `t-<n>` | 一行「没有需要你动手的事」 |
+| **团队名册** | 只列有问题的成员（目前是「等你确认换届」一类）；其余合成一行汇总 | 一行「全员正常（n 人）」 |
+
+- **是成员就一直在**：切会话、收起再打开都不会忽隐忽现（内容会随会话变，段本身不闪）；
+- **不是成员就完全不出现**：你没加入任何团队时，面板上不会多出这两段；
+- **不上会话岛**：会话岛只表示「此刻正在跑的工作」，团队待办/名册是状态，不放上去。
+
+底层是把团队状态搬进宿主原生的 `sessionPanelActivities`（能力由宿主提供，插件只注册两段）；取数仍走本插件自己的只读路由 `GET /team-link/panel`，**不新增宿主依赖**。
 
 ---
 
