@@ -5804,7 +5804,7 @@ runtime = 0.3.0-rc.1
 | `GET /team-link/export?session=<id>&format=md`（**带** `dsh-auth-…` cookie） | **200**，`text/markdown`，**634,656 B**，首行 `# 会话导出：session-afa17059-e152-48c4-aab5-a235292ded83` |
 | `GET /team-link/panel?session=<id>`（带同一 cookie） | **200**，`application/json`，**3,457 B**，`{"ok":true,…}` |
 
-cookie 的取法（可复现）：`curl -c jar.txt 'http://127.0.0.1:61510/?token=<启动日志里那一枚>'` ⇒ `303` + `set-cookie: dsh-auth-…=v1.…`，随后 `curl -b jar.txt …` 即得 200。★ 这是本仓**第一次**直接把两条路由的 200 取到（`2026-12-08` 那一节当时只能裁定「GUI 眼视即验收」，因为代理拿不到浏览器 cookie）—— 那条缺口本次补上了。
+cookie 的取法（可复现）：`curl -c jar.txt 'http://127.0.0.1:61510/?token=<启动日志里那一枚>'` ⇒ `303` + `set-cookie: dsh-auth-…=v1.…`，随后 `curl -b jar.txt …` 即得 200。★ **口径**：401/404 两态在**两次**启动上都复核过（`pid 25776` @11:01:34 与 `pid 30620` @12:17:39，端口分别 61510 / 52674）；**200 只有 `pid 25776` 那一跑的读数** —— 同一份代码（`0431517` 之后零产品代码改动），但当前进程的 `?token=` 未落盘（该次启动没走 stderr/stdout 重定向），故未在当前进程重取。旧 cookie 换端口后是 **401**（新进程换了签名密钥），不可复用。★ 这是本仓**第一次**直接把两条路由的 200 取到（`2026-12-08` 那一节当时只能裁定「GUI 眼视即验收」，因为代理拿不到浏览器 cookie）—— 那条缺口本次补上了。
 
 **A6.1（不被跳过）的证据形态**：正面证据是「工具在场 ＋ boot 目录新增 ＋ 路由 200」三件事同时成立；stderr 那一侧是**空文件**（`dsh-boot.err` 0 字节，见 §七.3），所以「没有 `skipping profile bundle` 行」在这一跑里是**空文件意义上的 0 命中**，不单独当证据用。
 
