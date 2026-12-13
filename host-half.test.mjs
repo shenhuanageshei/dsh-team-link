@@ -14344,7 +14344,15 @@ const aw4Store = __testing.policyFor(aw4Env.ctx);
 await aw4Env.tool("team_link_roster").execute({ action: "upsert-team", team: "aw4-before" }, execFor(aw4Env.senderAgent));
 let aw4SeamCalls = 0;
 let aw4Injected = 0;
+// ★ 2026-12-13 真机修复（magic 机读数逼出来）：接缝**按目标文件收窄**。
+//   `writePolicyFileAtomic` 是模块级唯一原子写，崩溃现场心跳（`lib/forensics.js:342`）也走它；
+//   而每个夹具的 `apply()` 收尾都会 `void forensics.start()` 起一个心跳写者
+//   （`lib/index.js:3220`；本套件 125 处 `setup({…})` 各一个、fire-and-forget、不 await 不 dispose）
+//   ⇒ 不按文件收窄时，心跳的原子写会被算进本条与 Aw5 的计数窗口（真机读数：
+//   `[AW5-DIAG] windows:[7,3]`，期望 `[3,3]`；原「偶发抖动」= 同一机制）。
+//   本判据钉的是 **policy.json 那一次写**的重试行为，所以旁路目标文件一律直通真改名。
 const aw4SeamInstalled = awSetSeam(async (tmp, file) => {
+	if (file !== aw4File) return rename(tmp, file);
 	aw4SeamCalls += 1;
 	if (aw4SeamCalls <= 2) { aw4Injected += 1; throw awInjectedError("EPERM", "批 L Aw4 注入的改名失败"); }
 	await rename(tmp, file);                       // 第 3 次放行：这一次是**真**改名
@@ -14387,7 +14395,9 @@ let aw5SeamCalls = 0;
 let aw5OutsideCalls = 0;
 let aw5Counting = false;
 const aw5Windows = [];
-const aw5SeamInstalled = awSetSeam(async () => {
+const aw5SeamInstalled = awSetSeam(async (tmp, file) => {
+	// 同 Aw4：只把**本夹具那个 policy.json** 的写入算进窗口，心跳等旁路目标直通真改名。
+	if (file !== aw5File) return rename(tmp, file);
 	if (aw5Counting) aw5SeamCalls += 1; else aw5OutsideCalls += 1;
 	throw awInjectedError("EBUSY", "批 L Aw5 注入的恒失败");
 });

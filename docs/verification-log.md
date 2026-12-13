@@ -5606,12 +5606,12 @@ EXIT: 0（全绿）
 ## 2026-12-13 0.3.0-rc.1 真机读数（magic · Windows 桌面）
 
 > 交接单：`docs/2026-12-13-handover-0.3.0-verification.md`；交接代码版本 `main@e6979d5`（0.7.0），本机 HEAD **`686c463`**（其直接后代）。
-> **环境**：DSH 桌面 `0.3.0-rc.1`（`resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-app-boot/package.json` 的 `version`，且 `getDshRuntimeVersion()` 实读回 `0.3.0-rc.1`）；Node `v24.14.0`；GUI `http://127.0.0.1:58111`；宿主进程 pid **22012**、`StartTime 2026/12/13 10:39:22`；档案 `C:\Users\jufds\.dsh\profiles\desktop`；插件接线 `node_modules/dsh-team-link -> G:\Code\dsh-plugins\dsh-team-link`（`link:`）。
+> **环境**：DSH 桌面 `0.3.0-rc.1`（`resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-app-boot/package.json` 的 `version`，且 `getDshRuntimeVersion()` 实读回 `0.3.0-rc.1`）；Node `v24.14.0`；GUI `http://127.0.0.1:58111`；宿主进程 pid **22012**、`StartTime 2026/12/13 10:39:22`；档案 `C:\Users\jufds\.dsh\profiles\desktop`；插件接线 `node_modules/dsh-team-link -> G:\Code\dsh-plugins\dsh-team-link`（`link:`）。★ **§一–§三 是「重启前」那个进程的读数**（pid 22012、端口 58111）；**重启后**的读数是 `pid 25776` / 端口 **61510**，见 §七。
 
 > **一句话结论（三条，均为本机实跑）**：
 > ① 定向断言 `test/adaptation-030.test.mjs` **8/8 全绿**、`client-half` **310/0 全绿**；
-> ② `host-half` 本机 **`1814 (failed: 5)` / EXIT=1**，根因是**夹具互扰**（崩溃现场心跳与 Aw4/Aw5 共用同一道改名接缝），**不是 0.3.0 回归** —— 把接缝按目标文件收窄后，**同一份 lib 代码**跑出 `ALL PASS / 1814 (failed: 0)`；
-> ③ **A6/A7/A8/A9 四条真机读数被同一件事挡住**：本机当前进程启动于 **10:39:22**，而 `git pull` 落在 **10:45:33** ⇒ 内存里装的是**拉取之前**的 **0.6.1**，它被 0.3.0 兼容闸门**静默丢弃**（两条读路由 404、`team_link_*` 工具全缺席）⇒ **必须先重启 DSH 才能测 A6–A9**。
+> ② `host-half` **修复前** 2/2 红（`1814 (failed: 5)` / EXIT=1），根因是**夹具互扰**（崩溃现场心跳与 Aw4/Aw5 共用同一道改名接缝），**不是 0.3.0 回归**；**本批已修**（接缝按目标文件收窄）⇒ **修复后 2/2 绿**（`ALL PASS / 1814 (failed: 0)` / EXIT=0，`windows:[3,3]`）。修复前后的两次读数见 §二 与 §七.4；
+> ③ **重启后 A6/A8 已取证**（`team_link_*` 工具在场；两条读路由 **401**（无 cookie）／**200**（带 cookie）／未知路径 **404**；状态卡 ⑧ 段与 roster 首行可读）—— 见 §七.1–§七.3；**A7 待用户贴一个深链、A9 待 GUI 眼视**。
 
 ### 一、自检（交接单 §二 0.1–0.4）
 
@@ -5648,7 +5648,7 @@ team-link rows: [{"id":"team-link","name":"dsh-team-link"}]
 
 ### 二、两套全量套件（交接单 §三）
 
-命令与取码方式（无管道取退出码，输出重定向到文件）：
+**修复前（必红）** —— 命令与取码方式（无管道取退出码，输出重定向到文件）：
 
 ```bash
 $ node host-half.test.mjs > /tmp/h2.log 2>&1; echo HOST_EXIT=$?   # 串行、独占机器
@@ -5665,7 +5665,7 @@ assertion total: 310 (failed: 0)
 
 | 套件 | 交接单期望 | 本机实测 | 判定 |
 | --- | --- | --- | --- |
-| `node host-half.test.mjs` | 1814 / 0 失败 / EXIT=0 | **1814 / 5 失败 / EXIT=1**（**连跑 2 次同结果**，`[AW5-DIAG] windows` 两次都是 `[7,3]`） | **红**（根因见下，非适配面） |
+| `node host-half.test.mjs` | 1814 / 0 失败 / EXIT=0 | **修复前**：1814 / 5 失败 / EXIT=1（连跑 **2/2** 同结果，`windows` 两次都是 `[7,3]`）→ **修复后**：`ALL PASS` / **1814 / 0** / EXIT=0（连跑 **2/2** 同结果，`windows:[3,3]`） | **绿**（红相根因见下，已修，见 §七.4） |
 | `node client-half.test.mjs` | 310 / 0 失败 / EXIT=0 | **310 / 0 / EXIT=0**（**连跑 2 次同结果**，符合本档 `2026-11-19` 的「全绿一律以连续两次同结果为准」） | 绿 |
 
 **5 条红项（完全清单）**：`批 L · Aw4`（rename 失败有重试且修好即落盘）、`批 L · Aw5`（重试耗尽后的失败方向）、`批 R · Rr8`、`批 T · Tr7`、`批 X · X5` —— 后三条是**聚合判据**（它们断言「既有判据全绿」，前面红了必红），真正的行为红项只有 **Aw4 / Aw5** 两条。
@@ -5697,7 +5697,7 @@ EXIT=0 · ALL PASS · assertion total: 1814 (failed: 0)
 [AW5-DIAG] {"seamCalls":6,"windows":[3,3],"outside":0,"retryWarns":1,"downgradeWarns":1,"leftovers":[],"placement":"⚠ 存储：仅进程内存（重启即失）—— 原因：文件不可写","seamRestored":true}
 ```
 
-⇒ **同一份 `lib/`、同一台机器、同一条命令**，只差接缝作用域：红 → 绿。**重试实现本身是对的**（3 次尝试、6 = 2 写 × 3、留痕恰 1 行、零 `.tmp-*` 残留、接缝已还原 —— 这些子判据在绿相里逐条成立）。本条**未提交修复**：按交接单 §五「红相先回传、不改代码绕过」，改动留给父侧裁定。**建议的修法（一行级）**：Aw4/Aw5 的注入接缝按 `file` 收窄到各自 `policy.json`，心跳等旁路写入直接放行 —— 断言强度不变（它钉的本来就是「每次 policy 写恰 3 次尝试」）。
+⇒ **同一份 `lib/`、同一台机器、同一条命令**，只差接缝作用域：红 → 绿。**重试实现本身是对的**（3 次尝试、6 = 2 写 × 3、留痕恰 1 行、零 `.tmp-*` 残留、接缝已还原 —— 这些子判据在绿相里逐条成立）。★ 上面那次是**诊断副本**（临时复制、跑完即删）；**正式修复已在用户批准后落进 `host-half.test.mjs` 本体**（按 `file` 收窄到各自的 `policy.json`，心跳等旁路写入直通真改名），落地读数与改动位置见 §七.4。
 
 **为什么这不是「偶发」而是结构性**：`host-half.test.mjs` 里 `setup({…})` 有 **125** 处调用点，每个夹具都走同一条 `apply(ctx)`（`host-half.test.mjs:1425`），而 `apply` 的收尾是 `void forensics.start()`（`lib/index.js:3220`，**fire-and-forget、夹具不 await 也不 dispose**）⇒ 一次套件跑下来有**上百个心跳写者**与 Aw4/Aw5 抢同一道 `renameThroughSeam`。心跳本身是隔离的（每个夹具一个私有 `DSH_HOME`，`host-half.test.mjs:1406`；真机 `~/.dsh/team-link/forensics/` 在 4 次套件跑期间**零新增**，最新仍是 `10:08` 那一份）⇒ 不污染用户目录，但**接缝从来不是进程独占的**；风险随套件时长增长，本机 50s 就命中。
 
@@ -5761,14 +5761,14 @@ runtime = 0.3.0-rc.1
 - 交接单 §六 的边界：批 2 需求档 `docs/2026-12-13-panel-activities-requirements.md` 已成文（3,987 B）；未开工实施。
 - **A9 的静态预检（React 19 移除面，`lib/client.js` 156,665 B）**：`ReactDOM.render` / `findDOMNode` / `componentWillMount` / `componentWillReceiveProps` / `componentWillUpdate` / `contextTypes` / `propTypes` / `createClass` / `defaultProps` **全 0 命中**；`React.createElement` 85 处（React 19 仍支持）；`ref="` 唯一 1 处命中是**拼属性的字符串**（`:908` `parts.push("ref=" + meta.ref)`，非 React ref），元素上的 ref 只有回调 ref（`:2539` `ref: button`）⇒ **没有 React 19 已移除的用法**。★ 这只是静态预检，**不能顶替 A9 的眼视**（渲染期/控制台告警只能真机看）。
 
-### 五、待办（重启后必须补的四条）
+### 五、重启后要补的四条（当时的清单；A6/A8 已在 §七 取到）
 
 | # | 读数 | 判据 |
 | --- | --- | --- |
-| A6 | 重启后 stderr/等价面：`dsh-team-link` 不被跳过；`team_link_*` 工具在场；两条路由无 cookie ⇒ **401/403**（不是 503/404） | 401 与 503/404 指向不同断层（见 `2026-12-08` 节三态校准） |
-| A7 | 贴 `dsh-session:<另一个会话 id>` 后，模型上下文里出现**被引用会话的快照段**（不是纯文本）；失败时日志有 `skipped references in turn …` | 本批修的真缺陷 |
-| A8 | 资源行读数期间**无** `sessionProjections.stateOf(…) is deprecated`（例外：上面那 3 处 `stateOf`）；`team_link_roster action=get` 首行仍是存储三态之一 | 资源行 / 第 ⑧ 段 / 名册三处已换 `getProjections` |
-| A9 | Web GUI 眼视 7 项（头部动作条 / 工具行回执卡 / 接收卡 / 发送卡 / `/team_session` 结果卡 / 侧栏入口 / 团队面板）＋ 控制台**零** React 报错或警告 | React 19 客户端 |
+| A6 | ✅ 已取（§七.1）：工具在场；无 cookie **401**、未知路径 **404**、带 cookie **200** | 401 与 503/404 指向不同断层（见 `2026-12-08` 节三态校准） |
+| A7 | ⏳ 未取（§七.5）：需要用户在一个回合里贴 `dsh-session:<另一个会话 id>` | 本批修的真缺陷 |
+| A8 | ✅ 部分已取（§七.2）：首行三态在场、⑧ 段与面板正常出数；**deprecated 原始行不可得**（stderr 0 字节，§七.3）⇒ 只给等价判据 | 资源行 / 第 ⑧ 段 / 名册三处已换 `getProjections` |
+| A9 | ⏳ 未取（§七.5）：静态预检已过（§四），渲染期需 GUI 眼视 | React 19 客户端 |
 
 **判据原文（本机从宿主 `app.asar` 取的逐字串，重启后照此 grep / 照此看上下文）**：
 
@@ -5778,7 +5778,7 @@ runtime = 0.3.0-rc.1
 
 ### 六、口径与边界（如实）
 
-1. **没有改产品代码、没有改 `host-half.test.mjs`**：Aw4/Aw5 的红相按交接单 §五「先回传原文」处置；`host-half.dbg.mjs`（含诊断打印与收窄接缝的那份副本）跑完即删，`git status` 除两条既有未跟踪项外干净。
+1. **产品代码一行未改；`host-half.test.mjs` 的改动只有夹具接缝作用域**：Aw4/Aw5 的红相先按交接单 §五「先回传原文」处置（诊断副本 `host-half.dbg.mjs` 跑完即删），**用户批准后**才把收窄落进套件本体（见 §七.4）；断言名、期望值、计数一字未改。
 2. **0.4 是替代判据**：桌面宿主 stderr 不落盘，代理拿不到原始 stderr 行；替代面是宿主自己的 `loadProfileDirectory().skippedBundles` ＋ 闸门函数直调，两者都是宿主源码里的真函数，不是复述。
 3. **`host-half` 的红不是「跑一次绿一次」的抖动**：本机 2/2 同种子（`windows:[7,3]`），故按「确定性互扰」登记，不按「红一次先复跑」放过。
 4. **A6/A7/A8/A9 四条真机读数本节未取**，原因与证据见 §三；本节不把任何夹具绿冒充成真机绿。
@@ -5789,4 +5789,61 @@ runtime = 0.3.0-rc.1
 
 
 > **★ 三条读数依赖 stderr**：A6.1 的丢弃行、A7 的失败留痕（`skipped references in turn …`，`lib/index.js:1122/:1144`）、A8 的 deprecated 告警 —— 三者都只走宿主 stderr / logger，而本机**没有宿主级文件 sink**（宿主包里只有 `dsh-session-log-*` 这类**会话**日志）。⇒ 想拿原始行，重启时请按上一轮回复里的 `Start-Process … -RedirectStandardError` 方式拉起；否则这三条只能给等价判据（`loadProfileDirectory().skippedBundles` / 夹具计数），读数强度要**如实降级标注**，不冒充原始行。
+
+### 七、重启后的真机读数（A6 / A8）与 Aw4/Aw5 夹具修复落地
+
+**重启事实（可核）**：新宿主进程 `pid 25776`、`StartTime 2026/12/13 11:01:34`；`~/.dsh/team-link/forensics/` 新增两个 boot 目录 `2026-12-13T03-00-38-260Z-5300`（11:00:38、pid 5300）与 `2026-12-13T03-01-37-992Z-22400`（11:01:37）⇒ **`apply` 真的跑了**（`start()` 第一句就是同步 `mkdirSync`，`lib/forensics.js:416` 的注释写明这是「activation 之后目录就在那儿」的判据）；GUI 端口 `127.0.0.1:61510`（启动 stdout 的 `dsh web:` 行）；`team_link_*` 工具在本会话工具面**在场**（`team_link_status` / `team_link_roster` 实调成功）。
+
+#### 七.1 A6 · 两条读路由的准入三态（curl 实调）
+
+| 请求 | 实测 |
+| --- | --- |
+| `GET /team-link/export?session=<id>&format=md`（**无** cookie） | **401** `unauthorized` |
+| `GET /team-link/panel?session=<id>`（**无** cookie） | **401** `unauthorized` |
+| `GET /team-link/nope`（对照：未知路径） | **404**（无体） |
+| `GET /team-link/export?session=<id>&format=md`（**带** `dsh-auth-…` cookie） | **200**，`text/markdown`，**634,656 B**，首行 `# 会话导出：session-afa17059-e152-48c4-aab5-a235292ded83` |
+| `GET /team-link/panel?session=<id>`（带同一 cookie） | **200**，`application/json`，**3,457 B**，`{"ok":true,…}` |
+
+cookie 的取法（可复现）：`curl -c jar.txt 'http://127.0.0.1:61510/?token=<启动日志里那一枚>'` ⇒ `303` + `set-cookie: dsh-auth-…=v1.…`，随后 `curl -b jar.txt …` 即得 200。★ 这是本仓**第一次**直接把两条路由的 200 取到（`2026-12-08` 那一节当时只能裁定「GUI 眼视即验收」，因为代理拿不到浏览器 cookie）—— 那条缺口本次补上了。
+
+**A6.1（不被跳过）的证据形态**：正面证据是「工具在场 ＋ boot 目录新增 ＋ 路由 200」三件事同时成立；stderr 那一侧是**空文件**（`dsh-boot.err` 0 字节，见 §七.3），所以「没有 `skipping profile bundle` 行」在这一跑里是**空文件意义上的 0 命中**，不单独当证据用。
+
+#### 七.2 A8 · 弃用噪声与存储落点
+
+| 面 | 实测 |
+| --- | --- |
+| `team_link_status` 首行 | `⚠ 存储：仅进程内存（重启即失）—— 原因：no-register` |
+| `team_link_roster action=get` 首行 | **同上逐字一致** |
+| 第 ⑧ 段（资源/预算） | `- session-afa…：压力 30.9%（窗口 1.05M） · 累计 ≈23.17M · 第 5 轮`；其余三会话如实标 `不可读（原因：非活动会话）` |
+| 面板载荷的 `placementLine` | `⚠ 存储：仅进程内存（重启即失）—— 原因：no-register` |
+
+**落点语义（代码级，不是猜测）**：`policyPlacement()`（`lib/policy-store-lifecycle.js:338-348`）的三态判据依次是 `scope !== null` → `fileUsable` → 内存。本机 `serviceObserved=true` 但 `scope=null`（设置服务没有 `register()`），且 `~/.dsh/team-link/policy.json` **尚不存在**（`loadPolicyFile` 遇 `ENOENT` 直接返回，`fileUsable` 保持 `false`）⇒ 此刻落内存是**如实读数**，不是回归。**第一次成功写入**会置 `fileUsable = true`（`persistPolicyFile` 成功分支 `:188`），首行随即翻成 `存储：文件 <绝对路径>`。★ 这一格**未做实调取证**（会往用户档案里写状态），按「代码级 ＋ 读面读数」如实登记。
+
+**deprecated 原始行**：**不可得** —— stderr 0 字节、stdout 9 行无相关行（§七.3）。等价判据：`test/adaptation-030.test.mjs` 的 A3 读面计数（`getProjections=5 · stateOf=0`；`readSessionUsage 3/0`）＋ 上面 ⑧ 段与面板都能正常出数。**本轮不把这条写成「已验证无告警」**。
+
+#### 七.3 为什么 stderr 是 0 字节（读数强度的边界）
+
+用户按建议用 `Start-Process -RedirectStandardError/-RedirectStandardOutput` 拉起：**stdout 抓到了启动日志**（9 行 —— `Checking for update` / `[thincoder-suite] active` / `dsh inspector: …` / `dsh web: http://127.0.0.1:61510/?token=…`），**stderr 全程 0 字节** ⇒ 本机宿主运行期基本不往 stderr 写。于是 `is deprecated` / `skipping profile bundle` 两条检索都是 0 命中，且都是**空文件意义上的 0**。⇒ A6.1 的丢弃行、A7 的失败留痕、A8 的弃用告警这三条**仍拿不到原始行**，只能给等价判据。
+
+#### 七.4 Aw4/Aw5 夹具修复（用户批准后落地）
+
+- **改了什么**：`host-half.test.mjs` 的 Aw4 / Aw5 注入接缝各加一句 `if (file !== aw4File) return rename(tmp, file);`（Aw5 用 `aw5File`）＋ 一段说明注释。**断言一条未改**（`check(...)` 的名字、期望值、既有计数全原样）；`git diff --stat` = `host-half.test.mjs | 12 ++++++++++-`。
+- **为什么这么修**：接缝是**模块级**的 `renameThroughSeam`，而 `apply()` 收尾的 `void forensics.start()`（`lib/index.js:3220`）让本套件 125 处 `setup({…})` 各起一个心跳写者（见 §二「结构性」）⇒ 这几条判据要钉的是 **`policy.json` 那一次写**的重试，旁路目标文件必须直通。
+- **修复前 → 修复后（同一台机、同一条命令、各 2 次）**：
+
+```text
+修复前：EXIT=1 · `assertion total: 1814 (failed: 5)` · `[AW5-DIAG] windows:[7,3]`                （2/2 同结果）
+修复后：EXIT=0 · `ALL PASS` · `assertion total: 1814 (failed: 0)`
+        `[AW5-DIAG] {"seamCalls":6,"windows":[3,3],"outside":0,"retryWarns":1,"downgradeWarns":1,"leftovers":[],"seamRestored":true}`     （2/2 同结果）
+client-half：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`                            （未受影响，2/2 同结果）
+```
+
+- **遗留（如实）**：`setup()` 仍然 fire-and-forget 起心跳写者（125 处），本轮只把**接缝作用域**收窄，没有改动夹具生命周期；将来若再加「共享接缝」的判据，同一个坑会再现。记作**测试夹具债**，不在本批修。
+
+#### 七.5 仍未取的两条
+
+| # | 状态 | 还缺什么 |
+| --- | --- | --- |
+| A7 | ⏳ | 需要一个**用户消息里贴 `dsh-session:<另一个会话 id>`** 的回合；我按 §五 的信标（`<referenced-sessions>` 块）看我自己的上下文有没有快照段 |
+| A9 | ⏳ | Web GUI 七项眼视 ＋ 控制台零 React 报错/警告。静态预检已过（§四），渲染期只能真机看 |
 
