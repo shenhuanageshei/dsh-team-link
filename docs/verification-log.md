@@ -5972,3 +5972,14 @@ EXIT: 1（有红项）
 
 **给父侧的选择（二选一，都不改产品代码）**：① 保留本机台账 ⇒ 该机 `adaptation-030` 的 A9 会一直红，需在开发机跑才绿；② 删掉 `<repo>/.thincoder/tasks.json` ⇒ 回到「不存在 ⇒ SKIP」的设计路径，A9 复绿（用户看板随之清空）。
 
+**★ 用户裁决（2026-12-13 14:23）：选 ②**。执行与读数：
+
+```text
+$ rm -f .thincoder/tasks.json && rmdir .thincoder      # 账本目录随之消失（本地状态，进 .gitignore，未入仓）
+$ node test/adaptation-030.test.mjs
+      SKIP：本机没有 .thincoder/tasks.json（账本不进仓；存在性判据只在开发机上生效）
+定向断言（A1–A5 + A9）：PASS 8 / 8 · FAIL 0      EXIT=0
+```
+
+⇒ A9 回到设计内的 SKIP 路径，八条定向断言全绿。**代价（如实）**：本机看板上的 `t-1`（本轮 A7 收口的完成记录）随文件消失；它的凭据仍在本档 §七.8 与提交 `913befa` 里。
+
