@@ -186,7 +186,7 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 6. 滚动容器：`[data-scroll-owner="session-tools"]` **恰一个**，且 `.dshsl-pn` 与 `.dshsl-st-list` **都**没有 `max-height`（§5.1；评审 🔵#7 要求两个选择器都查）；
 7. 落点行五态：新形态出现且含路径，旧四态逐字不变（§5.2）；
 8. 旧入口（侧栏「会话工具」）照旧可开、旧面板照旧渲染 —— **US-3 的这条按夹具级验收即可，不再补真机项**（口径显式声明，评审 🔵#7）；
-9. `node client-half.test.mjs` → `ALL PASS` / `assertion total: 356 (failed: 0)` / EXIT=0；`node host-half.test.mjs` → `ALL PASS` / `assertion total: 1830 (failed: 0)` / EXIT=0（**批 2a 收官实跑读数**：host 1814→1830（+16）、client 310→**356**（+46）；累计 4 轮，父侧每轮亲跑复核）。
+9. `node client-half.test.mjs` → `ALL PASS` / `assertion total: 361 (failed: 0)` / EXIT=0；`node host-half.test.mjs` → `ALL PASS` / `assertion total: 1831 (failed: 0)` / EXIT=0（**批 2a 收官实跑读数**：host 1814→**1831**（+17）、client 310→**361**（+51）；累计 5 轮实现/修复，父侧每轮亲跑复核）。
 
 **被授权的既有断言改动（闭集，全批只有这 5 处；其余一字不改）**：
 
