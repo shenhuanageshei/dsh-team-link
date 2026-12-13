@@ -185,7 +185,7 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 6. 滚动容器：`[data-scroll-owner="session-tools"]` **恰一个**，且 `.dshsl-pn` 与 `.dshsl-st-list` **都**没有 `max-height`（§5.1；评审 🔵#7 要求两个选择器都查）；
 7. 落点行五态：新形态出现且含路径，旧四态逐字不变（§5.2）；
 8. 旧入口（侧栏「会话工具」）照旧可开、旧面板照旧渲染 —— **US-3 的这条按夹具级验收即可，不再补真机项**（口径显式声明，评审 🔵#7）；
-9. `node client-half.test.mjs` → `ALL PASS` / `assertion total: 314 (failed: 0)` / EXIT=0；`node host-half.test.mjs` → `ALL PASS` / `assertion total: 1821 (failed: 0)` / EXIT=0（**批 2a 实跑读数**：host 1814→1821（+7）、client 310→314（+4）；本轮交付方与父侧各跑一次同结果）。
+9. `node client-half.test.mjs` → `ALL PASS` / `assertion total: 347 (failed: 0)` / EXIT=0；`node host-half.test.mjs` → `ALL PASS` / `assertion total: 1830 (failed: 0)` / EXIT=0（**批 2a 收官实跑读数**：host 1814→1830（+16）、client 310→347（+37），累计 3 轮全部由父侧亲跑复核）。
 
 **被授权的既有断言改动（闭集，全批只有这 5 处；其余一字不改）**：
 
@@ -237,6 +237,20 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 | **C：拆到批 2b** | 批 2a 只交旧弹窗两处 + 收件段 | 面板两段整体挪后 |
 
 **我的建议：A**，并同时定义「分配给我」= `tasks.md` 里该任务号**最近一条主张的 author 字段等于调用方会话 id**（候选 `claim` / `block` / `plan` 三类都算「与我有关」，按 §6.3 的 running/waiting 规则落状态）。
+
+### D7（已知缺口，下一小单）
+
+§6.4 名册的「失联（failed）」「接近静默阈值（waiting）」两类、与 §6.3 看门狗的「已静默 <n> 分钟」文案，**需要「每个成员的活性读数」这个数据源** —— 现载荷里没有（`teams.roles` 只给 team/role/current，`watchdogs.rows` 只有阈值 `silentMinutes` 与到期时刻）。
+
+落地后 §6.4 才能从 1 类（等你确认）扩到 3 类。实现方**没有**去解析活性文本抠分钟数（那是 W2/W6「客户端不重算」红线），这一处按规矩停手报告 —— 如实登记为缺口，不是静默简化。
+
+### 交付方声明、父侧**接受**的口径（非缺口）
+
+1. `tasksTail.rows[].time` 用**台账行自己的 ISO 原文**（§6.2 只对 `expiresAt` 点名毫秒数）—— 客户端负责格式化；
+2. 名册段沿用与待办段同一个 **20 条上限**（设计档只给待办段写了上限，名册沿用 + 「另有 N 人需关注」）；
+3. 台账项的一句话由**结构化字段组成**（`<team> <task> · <kind> · <本地时间>`），不再去黑板正文里抠（避免第二处解析）；
+4. 看门狗按 `watcher === 我` 过滤（否则「会话不属于任何团队 ⇒ 两段 0 项」无法成立）；
+5. 文案走 `ctx.locale.bind("dsh-team-link")`（活动段拿不到 slot 的 `t`，与 chat 行同一做法）。
 
 ### 评审处置记录（2026-12-13）
 
