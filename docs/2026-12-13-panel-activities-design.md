@@ -108,6 +108,19 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 - 派生口径必须与 `team_link_team_read` 的**收件视图**同源：取调用方会话最近 20 条消息里带 `ref=t-<n>` 且尚无后续反应的那些；两处读数打架视为缺陷。
 - 形状沿用既有段约定：`inbox: { present, lines: string[], rows?: [...] }`；无会话身份时 `present: false` + `unavailable.reason` 如实降级。
 - 既有七项**一字不改**（`host-half` 里锁载荷形状的断言只做**加法**，不改旧期望）。
+**结构化行契约（D6 裁决 A，2026-12-13 16:5x；**加性**，既有 `lines` / `derived` 一个字节不改**）**：
+
+| 段 | 新增 | 字段 | 用途 |
+| --- | --- | --- | --- |
+| `teams` | `roles[]` | `{ team, role, current }` | §6.4 名册的现任会话 |
+| `pending` | `rows[]` | `{ team, role, current, successor, expiresAt }` | §6.3「换届在等**我**确认」＝ `current === 调用方会话` |
+| `watchdogs` | `rows[]` | `{ id, team, watcher, targets, silentMinutes, expiresAt }`（`expiresAt` 是**毫秒数**，不是格式化串） | §6.3「看门狗到期」 |
+| `tasksTail` | `rows[]` | `{ team, task, author, kind, seq, time }`（每队末 20 条的解析行） | §6.3「分配给我」＝ 该任务号**最近一条主张的 `author` === 调用方会话** |
+
+- 来源都是本档已有的内存结构（`policy.get()` 的 roles/pending/watchdogs ＋ `parseTasksRow`），**零额外 IO**；
+- 既有四段的 `lines` / `tasksTail.derived` **逐字不变**（用键集锁 ＋ 逐字对照两条断言钉住）；
+- 「分配给我」的口径写死：`tasks.md` 里该 `task` 的**最后一条**主张（`plan` / `claim` / `block` 都算；`done` / `retract` 不算）的 `author` 等于调用方 sessionId。
+
 - **面读预算（2026-12-13 裁决 B，用户点板；**此前的「11＋1＝12」口径作废** —— 算术上不成立，已被实现方逐条推翻）**：
   - 事实：`W7` 是**一条合取**（`host-half.test.mjs:9859`）—— 既要求「窗口内 12 行都有真判读」，又要求「这次渲染恰读 12 次」；且第二页（`:9869`）要求读数 `=== 池行数 − 12`（＝4）。窗口缩到 11 会打红前半句，并连带 7 条分页断言（12→24→36 那条链要重算）。
   - **裁决**：窗口**保持 12**，如实承认收件段多读一条 —— 本次渲染 `readSurface` ＝ **会话池 12 ＋ 调用方自己 1 ＝ 13**。
@@ -117,10 +130,10 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 
 | 数据来源（panel 载荷） | 活动项状态 | 文案形状 |
 | --- | --- | --- |
-| §② 换届 pending 里 `<role>` 指向我 | `attention` | 「等你确认的换届：<role>（继任者 <id 后 8 位>）」 |
+| `pending.rows` 里 `current === 我` | `attention` | 「等你确认的换届：<team>/<role>（继任者 <id 后 8 位>）」 |
 | `inbox` 段里定向发给我、尚无反应的项（D5-B 新增） | `attention` | 「<team>：<摘要（截断 40 字）>（<相对时间>）」 |
-| §③ 看门狗到期 / 目标失联 | `waiting` | 「<target 后 8 位> 已静默 <n> 分钟」 |
-| §⑥ 台账里分配给我、未 done 的 `t-*` | `running` / `waiting` | 「t-<n> <一句话>」 |
+| `watchdogs.rows` 里 `expiresAt` 已过（或 `silentMinutes` 接近阈值） | `waiting` | 「<team> 看门狗 → <target 后 8 位>：已静默 <n> 分钟／已到期」 |
+| `tasksTail.rows` 里「分配给我」的任务（口径见 §6.2） | `running` / `waiting` | 「<team> t-<n> <一句话>」 |
 
 **台账项的 running / waiting 判定规则（评审 🔵#6 要求写死）**：取该任务号**最近一条主张**（`tasks.md` 的 `kind` 字段）—— `claim`（有人接了，未 done）⇒ `running`；`block`（明说等着）⇒ `waiting`；只有 `plan`（没人接）⇒ `waiting`；`done` / `retract` ⇒ 不进待办段（属已结束）。
 | 取数失败 / 载荷畸形 | `failed` | 「团队数据不可用：<原因>」 |
@@ -208,7 +221,7 @@ ctx.inject(['sessionPanelActivities'], (scope) => scope.effect(() =>
 
 **裁决（用户 2026-12-13 16:2x）：B** —— 给自家只读接口加一节 `inbox`。落点：§6.2 的形状约定 + §6.3 的未读行 + §七 的 `lib/read-surface.js`。**代价如实**：服务端多一段派生，且必须与 `team_link_team_read` 的收件视图同源（两处读数打架视为缺陷）。
 
-### D6（⚠ 待用户裁决，Stage 3 的施工前提）
+### D6（**已裁决 A**，用户 2026-12-13 16:5x；施工契约见 §6.2 的「结构化行契约」）
 
 **问题**：§6.3/§6.4 要的四类输入在 `GET /team-link/panel` 载荷里**没有结构化形态**（`lib/read-surface.js:855-866`：只有 `lines`，仅 `sessions` 与本批新增的 `inbox` 带 `rows`）：
 
