@@ -2169,11 +2169,14 @@ check("§八 3 边界①：超过 20 条 ⇒ 只留 20 条 ＋ **末尾一条汇
 		const items = actItemsOf("todos", many);
 		return items.length === 21 && items[20].text === "另有 5 条待办" && items[20].status === "inactive" && items[20].id === "team-link-todos:more" && items.filter((item) => item.id === "team-link-todos:more").length === 1;
 	})());
-check("§八 3 边界②：名册 n=0 且 m>0 ⇒ **0 项**（宿主对空段连标题都不画 ⇒ 「全员正常」时整段安静消失，不占位、不发光）",
+check("§八 3 边界②（2026-12-13 用户裁决：稳定显示）：名册 n=0 且 m>0 ⇒ **1 条汇总占位**「全员正常（<m> 人）」—— 段不再整段消失（原口径「0 项消失」已被用户裁决推翻）",
 	(() => {
 		const quiet = JSON.parse(JSON.stringify(actPayload));
 		quiet.pending.rows = quiet.pending.rows.filter((row) => row.current !== "session-me");
-		return actItemsOf("roster", quiet).length === 0;
+		const members = new Set(quiet.teams.roles.filter((row) => typeof row.current === "string" && row.current !== "").map((row) => row.current));
+		const items = actItemsOf("roster", quiet);
+		return items.length === 1 && items[0].id === "team-link-roster:summary" && items[0].status === "inactive"
+			&& items[0].text === "全员正常（" + members.size + " 人）" && members.size > 0;
 	})());
 const actRosterItems = actItemsOf("roster", actPayload);
 check("§八 3 / §6.4 名册: 汇总作为该段的一项（「<n> 人需关注（另 <m> 人在跑/空闲）」；位置由宿主 status 分组决定，见 §6.4 的位置登记 ⇒ 排异常项之后）、只列有问题的（等你确认 ⇒ attention），n/m 与载荷对得上（1 条待确认、3 位在位成员 ⇒ 另 2 人）",
@@ -2194,8 +2197,13 @@ const actStranger = {
 	sessions: actPayload.sessions,
 	inbox: { present: true, lines: [], rows: [] }
 };
-check("§八 3 边界③：这个会话不属于任何团队（载荷里没有一格指向它）⇒ **两段都 0 项** —— 不是「零团队」也不是「失败」，是「与我无关」",
-	actItemsOf("todos", actStranger, "session-outsider").length === 0 && actItemsOf("roster", actStranger, "session-outsider").length === 0);
+check("§八 3 边界③（2026-12-13 用户裁决：稳定显示）：这个会话不属于任何团队时，两段**各给一条占位**（待办「没有需要你动手的事」＋ 名册「全员正常（<m> 人）」）—— 工作区里有团队，段就不能忽隐忽现",
+	(() => {
+		const todos = actItemsOf("todos", actStranger, "session-outsider");
+		const roster = actItemsOf("roster", actStranger, "session-outsider");
+		return todos.length === 1 && todos[0].id === "team-link-todos:idle" && todos[0].status === "inactive"
+			&& roster.length === 1 && roster[0].id === "team-link-roster:summary" && roster[0].text === "全员正常（3 人）";
+	})());
 const actEmptyPayload = {
 	teams: { present: true, lines: ["（无团队）"], roles: [] },
 	pending: { present: true, lines: ["（无在飞换届令牌）"], rows: [] },
@@ -2459,8 +2467,8 @@ for (const auditCase of actAuditFetchCases) {
 	const quiet = JSON.parse(JSON.stringify(actPayload));
 	quiet.pending.rows = quiet.pending.rows.filter((row) => row.current !== "session-me");
 	const reachable = new Set(quiet.teams.roles.filter((row) => typeof row.current === "string" && row.current !== "").map((row) => row.current));
-	check("审计 #12（§八 3 边界②）: 该夹具里 m（teams.roles 的在位会话去重数）确实 > 0（现读 " + reachable.size + " 位），因此「名册 0 项」不是 m=0 的平凡空段",
-		reachable.size > 0 && actItemsOf("roster", quiet).length === 0);
+	check("审计 #12（§八 3 边界②）: 该夹具里 m（teams.roles 的在位会话去重数）确实 > 0（现读 " + reachable.size + " 位），因此「1 条全员正常占位」不是 m=0 的平凡空段",
+		reachable.size > 0 && actItemsOf("roster", quiet).length === 1 && actItemsOf("roster", quiet)[0].text === "全员正常（" + reachable.size + " 人）");
 }
 
 // --- 审计 #4（🔵）§6.4：名册项文案必须含该成员会话 id 后 8 位 ---------------------
