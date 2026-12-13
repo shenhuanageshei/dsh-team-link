@@ -5589,3 +5589,16 @@ EXIT: 0（全绿）
 - **修后全绿**：消费点改 `sumTokenTotals(usage?.totals ?? usage)`（`lib/sections.js` 资源行与 `readSessionUsage` 两处；壳在就剥、不在就是本体）；`stateOf` 兜底分支回归读数：`{ totals, last }` 形状下累计仍 ≈1.5K（EXIT=0）；夹具改镜像 wire 真身形状并加「累计 ≈1.5K」回归锁（A3 内）；定向断言 7/7、EXIT=0。
 - **连带同批**：`lib/sections.js` 36,091 → **36,818 B**（合规档 §六 同批同步；入口档 `lib/index.js` = 261,392 B 未动，Rr7 的「最大单档」判据不受影响）；设计档 P3 的「值形状等价成立」按逐键事实改写；`sections.js` 内 task-18 的旧读数注释同步刷新。
 - **顺带发现（另案，不在本批修）**：① `subagentCatalog` 的 wire 条目**无 `activity` 字段**（`catalog.ts:90-105`）⇒ 名册状态格恒 inactive —— 名册本身是**恢复**（旧 `stateOf` 返回分块原始状态、从来不是数组，成员行从未真正读到过）；② `lib/team-session-creation.js:512/:565/:583` 仍直呼 `stateOf`（即 §五 残余 1，其中 `permissions.currentValue` 只有 wire view 才有 —— 收敛后该读面才会真正生效）。
+
+### 七、两套全量套件复验（2026-12-13 10:2x · 用户重启 DSH 后按其指令执行）
+
+> 说明：夜间按需求档 §七 未跑全量套件；用户 2026-12-13 上午明确要求跑，故补跑。命令用 PowerShell 后台作业执行、**输出重定向到文件**（不经管道取退出码），读数是作业终态回执。
+
+| 套件 | 断言总数 | 失败 | 退出码 | 备注 |
+| --- | --- | --- | --- | --- |
+| `node host-half.test.mjs` | **1814** | **0** | **0** | 尾部 `ALL PASS` / `assertion total: 1814 (failed: 0)`；含本批新增的深链 5 参与 `modelSelection` 夹具改动 |
+| `node client-half.test.mjs` | **310** | **0** | **0** | 尾部 `ALL PASS` / `assertion total: 310 (failed: 0)`；含面板 8 处 `wellFormed` 与 🔵#5/#6 正负相 |
+
+- **口径**：两条作业各自独立、串行执行（先 host 后 client），全程约 4 分钟；工作树在执行前后均干净（HEAD `9e0de49`）。
+- **字节复测（同批改准）**：`lib/index.js` = **261,392 B**、`lib/read-surface.js` = **67,853 B**、`lib/sections.js` = **37,063 B** —— §六 记的 36,818 是评审 🔵#4 的 error 形状守卫落地**之前**的值（守卫 +245 B）；合规档 §六 两处已同步为 37,063，Rr7 判等保持一致。
+- **剩余未取**：0.3.0-rc.1 真机读数（A6/A7/A8）与 React 19 眼视 —— 桌面仍实跑 0.2.2-rc.5（`contractWatch`: `platformVersion=0.2.2-rc.5`, source=plugin-manager）。
