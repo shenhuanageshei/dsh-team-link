@@ -5751,7 +5751,7 @@ runtime = 0.3.0-rc.1
 
 宿主闸门源码（`dsh-app-boot/lib/index.js` 的 `unmetRequirements`）：**有 `engines.dsh` 就只看它、忽略 peer；没有才逐条判 peer**。0.6.1 没有 `engines.dsh`，而它的 peer 上界只到 `^0.2.0-rc.1` ⇒ `satisfies('0.3.0-rc.1', '^0.2.0-rc.1', {includePrerelease:true}) = false` ⇒ **整包被静默丢弃**（只往 stderr 打一行，GUI 零提示）—— 正是 `AGENTS.md` §四第 4 条描述的那条失效形态。0.7.0 的两条修法（补 peer 分支 ＋ 加 `engines.dsh`）都已落地，所以**重启即装上**。
 
-5. **A7/A8/A9 的连带状态**：`team_link_*` 工具在本会话工具面**全缺席**（可核：本会话声明的工具清单里没有任何 `team_link_` 前缀）；客户端面（导出按钮 / 回执卡 / 聊天卡片 / `/team_session` 结果卡 / 侧栏入口 / 团队面板）依赖宿主半边的路由与服务，当前进程里一并缺席。⇒ **A6 的「401/200」、A7、A8、A9 全部无法在当前进程取证，必须重启后再测。**
+5. **A7/A8/A9 的连带状态（重启前）**：`team_link_*` 工具在本会话工具面**全缺席**（可核：本会话声明的工具清单里没有任何 `team_link_` 前缀）；客户端面（导出按钮 / 回执卡 / 聊天卡片 / `/team_session` 结果卡 / 侧栏入口 / 团队面板）依赖宿主半边的路由与服务，当前进程里一并缺席。⇒ **A6 的「401/200」、A7、A8、A9 全部无法在**那个进程**里取证，必须重启后再测。★ 重启后 A6/A8 已取到、A9 部分取到，见 §七；本节保留为「重启前」的事实记录。**
 
 ### 四、定向断言与旁证（不需要重启即可取）
 
@@ -5781,7 +5781,7 @@ runtime = 0.3.0-rc.1
 1. **产品代码一行未改；`host-half.test.mjs` 的改动只有夹具接缝作用域**：Aw4/Aw5 的红相先按交接单 §五「先回传原文」处置（诊断副本 `host-half.dbg.mjs` 跑完即删），**用户批准后**才把收窄落进套件本体（见 §七.4）；断言名、期望值、计数一字未改。
 2. **0.4 是替代判据**：桌面宿主 stderr 不落盘，代理拿不到原始 stderr 行；替代面是宿主自己的 `loadProfileDirectory().skippedBundles` ＋ 闸门函数直调，两者都是宿主源码里的真函数，不是复述。
 3. **`host-half` 的红不是「跑一次绿一次」的抖动**：本机 2/2 同种子（`windows:[7,3]`），故按「确定性互扰」登记，不按「红一次先复跑」放过。
-4. **A6/A7/A8/A9 四条真机读数本节未取**，原因与证据见 §三；本节不把任何夹具绿冒充成真机绿。
+4. **A6/A8 已在 §七 取到、A9 部分取到（§七.6）；A7 仍未取**（需要一个**用户消息**里贴 `dsh-session:<id>` 的回合 —— 子代理 prompt 不算，`isDirectUserMessage` 只认 `message.source.kind === "user"`，`lib/index.js:1044`）。本节不把任何夹具绿冒充成真机绿。
 5. **★ 判据要查两句，且纠正本节上一版的一句错话**：
    - **（上一版的错话，已作废）** 上一版写「`disabling profile plugin row` 不是本宿主的运行期输出串」—— **错了**。它是**真的**，只是**动态拼出来的**：`dsh-app-boot/lib/index.js` 的 `prepareProfileEntries` 里 `process.stderr.write(\`${binName}: disabling profile plugin ${label}: ${reason}\n\`)`，`label = typeof row.id === "string" ? \`row ${JSON.stringify(row.id)}\` : row.name` ⇒ 行级丢弃的实际输出是 **`dsh: disabling profile plugin row "team-link": <reason>`**。所以对 `app.asar` 做**字面** grep 只找到 2 处（都在宿主自带升级指南文档里）——**是我的检索口径错，不是串不存在**（本仓 `AGENTS.md` §一.3 那句话的反面案例，如实登记）。
    - **但本次事故走的是另一层**：桌面宿主启动期先跑 `loadProfileDirectory`（bundle 级闸门）⇒ `reportSkippedBundles` 打 **`dsh: skipping profile bundle "dsh-team-link": <reason>`**（`process.stderr.write(\`${binName}: skipping profile bundle ${JSON.stringify(packageName)}: ${reason}\n\`)`）。bundle 级丢弃发生在**组合之前**，该包的**行根本不存在**，所以行级那句**不会出现**。
