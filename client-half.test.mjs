@@ -2513,6 +2513,87 @@ for (const auditCase of actAuditFetchCases) {
 			&& actRosterItems.filter((entry) => entry.id === "team-link-roster:summary").length === 1);
 }
 
+// ===========================================================================
+// 批 2a · 交付评审修复轮（2026-12-13）：评审 🔵#5–🔵#9 的回归夹具。
+// 每条断言名以评审编号开头；红相＝对应实现回退（改前必红、改后必绿）。
+// ===========================================================================
+
+// --- 评审 🔵#5（§6.4）：名册汇总的 n 按**人**去重，不按行 -------------------------
+{
+	const fixture = JSON.parse(JSON.stringify(actPayload));
+	fixture.pending.rows = [
+		{ team: "alpha", role: "coordinator", current: "session-me", successor: "session-next-11111111", expiresAt: actNow + 600000 },
+		{ team: "alpha", role: "worker", current: "session-me", successor: "session-next-22222222", expiresAt: actNow + 600000 }
+	];
+	const items = actItemsOf("roster", fixture);
+	const summary = items.filter((entry) => entry.id === "team-link-roster:summary");
+	const attention = items.filter((entry) => entry.id.indexOf(":pending:") !== -1);
+	check("评审 🔵#5（§6.4）: 同一现任的**两条**在飞换届只算「1 人需关注」（按 current 去重，不是 problems.length 的 2 人）；两条异常项仍各自成项（2 件事不合并成一件事）",
+		summary.length === 1 && summary[0].text.indexOf("1 人需关注") !== -1 && summary[0].text.indexOf("2 人需关注") === -1
+			&& attention.length === 2 && attention[0].id !== attention[1].id);
+}
+
+// --- 评审 🔵#6（§6.3）：同一任务同毫秒的入站消息 id 不撞车 ------------------------
+{
+	const fixture = JSON.parse(JSON.stringify(actPayload));
+	fixture.inbox.rows = [
+		{ task: "t-9", team: "alpha", sender: "session-peer-1", time: actNow, text: "同刻一" },
+		{ task: "t-9", team: "alpha", sender: "session-peer-2", time: actNow, text: "同刻二" },
+		{ task: "t-9", team: "alpha", sender: "session-peer-1", time: actNow, text: "同刻三重" }
+	];
+	const ids = actItemsOf("todos", fixture).filter((entry) => entry.id.indexOf(":inbox:") !== -1).map((entry) => entry.id);
+	check("评审 🔵#6（§6.3）: 同一任务、同一毫秒的三条入站消息 ⇒ **三个互不相同**的项 id（sender ＋ 行序进 id；改前三条都叫 ...:inbox:t-9:1800000000000，宿主按 id 只认一条 ⇒ 两条被吞）",
+		ids.length === 3 && new Set(ids).size === 3);
+}
+
+// --- 评审 🔵#7（§6.4 悬停卡）：details 形状对齐宿主 0.3.0-rc.1 --------------------
+{
+	const shaped = [...actTodosItems, ...actRosterItems].filter((entry) => entry.details !== undefined);
+	check("评审 🔵#7（§6.4 悬停卡）: 每一项的 details 都是宿主 0.3.0-rc.1 `SessionPanelActivityItemDetails` 的真实形状 —— 键集恰 {description}（不是槽工厂那层 PanelDetailsProps 的 {lines}）、值是**非空字符串数组**；完整会话 id 与到期时刻都在里面（行内只留后 8 位）",
+		shaped.length >= 2
+			&& shaped.every((entry) => JSON.stringify(Object.keys(entry.details)) === JSON.stringify(["description"]))
+			&& shaped.every((entry) => Array.isArray(entry.details.description)
+				&& entry.details.description.length > 0
+				&& entry.details.description.every((line) => typeof line === "string" && line !== ""))
+			&& JSON.stringify(actRosterItems[1].details.description).indexOf("session-me") !== -1);
+}
+
+// --- 评审 🔵#8（§6.3）：相对时间的月 / 年桶 -------------------------------------
+{
+	const fixture = JSON.parse(JSON.stringify(actPayload));
+	const inboxTextAt = (days) => {
+		fixture.inbox.rows = [{ task: "t-9", team: "alpha", sender: "session-peer-1", time: actNow - days * 86400000, text: "x" }];
+		const item = actItemsOf("todos", fixture).find((entry) => entry.id.indexOf(":inbox:") !== -1);
+		return item === undefined ? "" : item.text;
+	};
+	const days29 = inboxTextAt(29);
+	const days45 = inboxTextAt(45);
+	const days400 = inboxTextAt(400);
+	check("评审 🔵#8（§6.3）: 相对时间补齐月 / 年桶（与宿主 relative-time.ts 同界：<30 天 天、<365 天 月、其余 年）—— 29 天 ⇒「29天」、**45 天 ⇒「1个月」**（改前是「45天」）、400 天 ⇒「1年」",
+		days29.indexOf("（29天）") !== -1 && days45.indexOf("（1个月）") !== -1 && days45.indexOf("45天") === -1 && days400.indexOf("（1年）") !== -1);
+}
+
+// --- 评审 🔵#9（§6.5 有界开销）：observe 不建表，首个 subscribe 才建 -------------
+{
+	const timers = actFakeTimers();
+	windowStub.fetch = actFetchStub();
+	const hasOnly = (keys) => keys.indexOf("session-observe-only") !== -1;
+	const before = actT.panelFeedTableKeys();
+	const snapshot = actTodos.observe("session-observe-only");
+	const afterObserve = actT.panelFeedTableKeys();
+	const idleView = snapshot.getSnapshot();
+	const afterSnapshot = actT.panelFeedTableKeys();
+	const release = snapshot.subscribe(() => {});
+	const afterSubscribe = actT.panelFeedTableKeys();
+	release();
+	const afterRelease = actT.panelFeedTableKeys();
+	timers.stop();
+	windowStub.fetch = undefined;
+	check("评审 🔵#9（§6.5）: 只 observe、从不 subscribe 的会话**不进轮询表**（改前 observe 就建表 ⇒ 宿主键在）；首个 subscribe 才建表；订阅归零 ⇒ 表项被删；无表时 getSnapshot 是空数组，不编读数",
+		!hasOnly(before) && !hasOnly(afterObserve) && !hasOnly(afterSnapshot) && idleView.length === 0
+			&& hasOnly(afterSubscribe) && !hasOnly(afterRelease));
+}
+
 console.log("");
 if (failures === 0) console.log("ALL PASS");
 else console.log(`${failures} FAILURE(S)`);

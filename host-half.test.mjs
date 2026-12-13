@@ -21,6 +21,9 @@ import * as qShared from "./lib/shared.js";
 // ★ 批 2a · Stage 3：两个域档的命名空间读数面 —— 面板载荷新增的结构化行要与**同一个**渲染器 /
 // 同一个解析器逐字对照（「既有 lines 一个字节不改」那条判据读的是真函数，不是手抄的一份期望字符串）。
 import * as rsSurface from "./lib/read-surface.js";
+// ★ 批 2a · 交付评审 🔵#4：收件窗口的**工具侧**常量 —— 与读面那两个重述常量做**恒等锁**
+//（两边因防环不能互相 import，所以只能逐字重述；这条断言把「词一样」升级成「值一样」）。
+import * as rwRoster from "./lib/roster-write.js";
 import * as qLedger from "./lib/ledger.js";
 
 let failures = 0;
@@ -17002,6 +17005,21 @@ check("§6.2 空态（无团队）: 四段 lines 仍是各自的「无 …」句
 		&& sameJson(s3EmptyJson?.tasksTail?.lines, ["（无团队：台账不可读 —— 先用 team_link_roster action=upsert-team 建队）"])
 		&& sameJson(s3EmptyJson?.teams?.roles, []) && sameJson(s3EmptyJson?.pending?.rows, [])
 		&& sameJson(s3EmptyJson?.watchdogs?.rows, []) && sameJson(s3EmptyJson?.tasksTail?.rows, []));
+
+// ===========================================================================
+// 批 2a · 交付评审 🔵#4（恒等锁）：收件窗口的两份常量**必须逐值相等**
+// ---------------------------------------------------------------------------
+// 防环（Rr4）：`read-surface.js` 不能反向 import `roster-write.js`（后者已经从前者 import），
+// 所以 `PANEL_INBOX_MESSAGES/PREVIEW` 只能把 `TASK_INBOX_MESSAGES/PREVIEW` 逐字重述一份。
+// 既有的「同源对照」只比对**行字节**（同一份会话面 ⇒ 面板每一行都出现在 team_read 的收件视图
+// 里）——一侧窗口从 20 改成 30 时，读 30 条的那一侧仍然「包含」读 20 条的全部行，那条断言不会红。
+// 这一条直接比两侧导出常量：任一单侧改动 ⇒ 红；两侧一起改且仍相等 ⇒ 绿（「同源」的真正判据）。
+// ===========================================================================
+check(`批 2a · 评审 🔵#4 收件窗口恒等锁（红相＝只改一侧：PANEL_INBOX_MESSAGES/PREVIEW 与 TASK_INBOX_MESSAGES/PREVIEW 不再逐值相等 ⇒ 本条红）: 读面 const 现读 messages=${rsSurface.PANEL_INBOX_MESSAGES} / preview=${rsSurface.PANEL_INBOX_PREVIEW}，工具侧 const 现读 messages=${rwRoster.TASK_INBOX_MESSAGES} / preview=${rwRoster.TASK_INBOX_PREVIEW} —— 两对逐值相等且都为正整数（防环重述的两份不许单侧漂移）`,
+	rsSurface.PANEL_INBOX_MESSAGES === rwRoster.TASK_INBOX_MESSAGES
+		&& rsSurface.PANEL_INBOX_PREVIEW === rwRoster.TASK_INBOX_PREVIEW
+		&& Number.isInteger(rsSurface.PANEL_INBOX_MESSAGES) && rsSurface.PANEL_INBOX_MESSAGES > 0
+		&& Number.isInteger(rsSurface.PANEL_INBOX_PREVIEW) && rsSurface.PANEL_INBOX_PREVIEW > 0);
 
 rmTestRoot();
 
