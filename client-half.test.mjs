@@ -2842,11 +2842,18 @@ const d7FailureAfter = d7FailureNodes.length === 0 ? [] : d7Flat(d7FailureDialog
 check("D7 ⑧ 保存失败 fail-open: 403 的 error 原文就地显示成「保存失败：…」、不抛、不刷新（可改完再存）",
 	d7FailureThrown === null && d7FailureRefreshes === 0
 		&& JSON.stringify(d7FailureAfter).indexOf(tZh("alertingFailed").replace("{reason}", "调用方不是团队 alpha 的现任成员")) !== -1);
-// 非成员 / 没有 alerting 快照 ⇒ 这一节不出现（与两段活动项同一条成员判据）。
+// ★ 2026-12-14 用户真机反馈（原话：「重启了DSH，没有提醒设置」）后改准：
+//   这一节是**显式打开的工具体** ⇒ 非成员也照样出现（只读 + 保存禁用 + 一句说明）；
+//   只有「载荷里连一个 alerting 快照都没有（工作区根本没有团队）」时才整节不出现。
 const d7OutsiderPayload = d7Payload();
 const d7OutsiderNodes = d7Flat(d7MountDialog(d7OutsiderPayload, function () { return Promise.resolve({ status: 200, ok: true, text: () => Promise.resolve("{}") }); }));
-check("D7 ⑧ 反例: 当前会话不是任何团队的现任成员（或载荷里没有 alerting 快照）⇒ 「提醒设置」这一节**不出现**（没有可配置的团队时不给一个空表单）",
-	d7SectionOf(d7OutsiderNodes) === null);
+const d7BarePayload = d7Payload();
+d7BarePayload.teams.alerting = [];
+const d7BareNodes = d7Flat(d7MountDialog(d7BarePayload, function () { return Promise.resolve({ status: 200, ok: true, text: () => Promise.resolve("{}") }); }));
+check("D7 ⑧ 反例（2026-12-14 用户真机反馈后改准）: 非成员 ⇒ 「提醒设置」**照样出现**但只读（渲染 alertingReadOnly 那句、保存按钮 disabled），不再整节隐藏；只有载荷里一个 alerting 快照都没有时才整节不出现",
+	d7SectionOf(d7OutsiderNodes) !== null
+		&& JSON.stringify(d7OutsiderNodes).indexOf(tZh("alertingReadOnly")) !== -1
+		&& d7SectionOf(d7BareNodes) === null);
 windowStub.fetch = undefined;
 
 // --- ⑨ 字典/导出面：新文案两边都有、测试面真的在场 ----------------------------
