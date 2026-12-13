@@ -5611,7 +5611,7 @@ EXIT: 0（全绿）
 > **一句话结论（三条，均为本机实跑）**：
 > ① 定向断言 `test/adaptation-030.test.mjs` **8/8 全绿**、`client-half` **310/0 全绿**；
 > ② `host-half` **修复前** 2/2 红（`1814 (failed: 5)` / EXIT=1），根因是**夹具互扰**（崩溃现场心跳与 Aw4/Aw5 共用同一道改名接缝），**不是 0.3.0 回归**；**本批已修**（接缝按目标文件收窄）⇒ **修复后 2/2 绿**（`ALL PASS / 1814 (failed: 0)` / EXIT=0，`windows:[3,3]`）。修复前后的两次读数见 §二 与 §七.4；
-> ③ **重启后 A6/A8 已取证**（`team_link_*` 工具在场；两条读路由 **401**（无 cookie）／**200**（带 cookie）／未知路径 **404**；状态卡 ⑧ 段与 roster 首行可读）—— 见 §七.1–§七.3；**A7 待用户贴一个深链**；**A9 已 GUI 眼视**（§七.6：①⑤⑥ 通过、⑦ 交互期零报错；②③④ 无回合未触发）。
+> ③ **重启后 A6/A8 已取证**（`team_link_*` 工具在场；两条读路由 **401**（无 cookie）／**200**（带 cookie）／未知路径 **404**；状态卡 ⑧ 段与 roster 首行可读）—— 见 §七.1–§七.3；**A7 已取到（绿）**：用户用 GUI `@` 插入规范会话引用后，本轮上下文里出现了 `## Referenced sessions` ＋ `<referenced-sessions>` 快照块（§七.8）；**A9 已 GUI 眼视**（§七.6：①⑤⑥ 通过、⑦ 交互期零报错；②③④ 无回合未触发）。
 
 ### 一、自检（交接单 §二 0.1–0.4）
 
@@ -5766,7 +5766,7 @@ runtime = 0.3.0-rc.1
 | # | 读数 | 判据 |
 | --- | --- | --- |
 | A6 | ✅ 已取（§七.1）：工具在场；无 cookie **401**、未知路径 **404**、带 cookie **200** | 401 与 503/404 指向不同断层（见 `2026-12-08` 节三态校准） |
-| A7 | ⏳ 未取（§七.5）：需要用户在一个回合里**插入规范会话引用**（GUI 的 `@` 选择器，或 `@[<label>](dsh-session:<base64url>)`）；**不是**手写 `dsh-session:<原始会话 id>` —— 那样会让回合直接失败，读数见 §七.7 | 本批修的真缺陷 |
+| A7 | ✅ 已取（§七.8）：GUI `@` 规范引用 → 快照段真机注入（手写原始 id 的失败读数见 §七.7） | 本批修的真缺陷 |
 | A8 | ✅ 部分已取（§七.2）：首行三态在场、⑧ 段与面板正常出数；**deprecated 原始行不可得**（stderr 0 字节，§七.3）⇒ 只给等价判据 | 资源行 / 第 ⑧ 段 / 名册三处已换 `getProjections` |
 | A9 | ✅ 部分已取（§七.6）：静态预检 ＋ GUI 眼视 ①⑤⑥ ＋ 交互期零报错；②③④ 无回合 | React 19 客户端 |
 
@@ -5847,11 +5847,11 @@ client-half ：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`
 - **遗留（如实）**：`setup()` 仍然 fire-and-forget 起心跳写者（125 处），本轮只把**接缝作用域**收窄，没有改动夹具生命周期；将来若再加「共享接缝」的判据，同一个坑会再现。记作**测试夹具债**，不在本批修。
 - **约定（代码评审 🔵#3 采纳）**：本套件**将来任何「共享接缝」判据一律带 `file !== <目标>` 守卫**（照 Aw4/Aw5 本轮的写法）；根治方案（夹具收尾 dispose 心跳写者）留待专门的测试债轮。
 
-#### 七.5 仍未取 / 部分取证的条目
+#### 七.5 取证状态一览
 
 | # | 状态 | 还缺什么 |
 | --- | --- | --- |
-| A7 | ⏳ | **A7 的夹具/静态半边已绿**（可 grep 的断言名）：① `批 D · U1 核实项（多监听器共存）`（`host-half.test.mjs:11769`）—— 深链照旧注入快照上下文（2 条消息：`injected-1` + 原提示）并把链接归一成 `@label`；② `test/adaptation-030.test.mjs` 的 `A2 深链 prepare：调用点恰 5 个实参且第 4 个是 route`（实读 `prepare 实参 = [agent | target.content | target.references | route | signal]`）。**缺的只是真机那一跑** —— 需要一个**用户消息里插入规范会话引用**的回合（GUI `@` 选择器，或 `@[<label>](dsh-session:<base64url>)`；手写 `dsh-session:<原始 id>` 会让回合失败，见 §七.7）；我按 §五 的信标（`<referenced-sessions>` 块）看我自己的上下文有没有快照段。★ **代理三条自测路径已逐一排除**（都有读数）：① 子代理 prompt 不是 `source.kind === "user"`（`lib/index.js:1044` 的 `isDirectUserMessage`）；② 跨会话投递 `source.kind = "agent-message"`（`lib/messaging.js:795`）；③ 定时投递 `source: { kind: "schedule" }`（宿主 `@deepseek-ai/dsh-schedule/lib/index.js`）——三者都进不了那条钩子，所以这条**只能由人手输入**才能取证 |
+| A7 | ✅ 已取（§七.8） | **A7 的夹具/静态半边已绿**（可 grep 的断言名）：① `批 D · U1 核实项（多监听器共存）`（`host-half.test.mjs:11769`）—— 深链照旧注入快照上下文（2 条消息：`injected-1` + 原提示）并把链接归一成 `@label`；② `test/adaptation-030.test.mjs` 的 `A2 深链 prepare：调用点恰 5 个实参且第 4 个是 route`（实读 `prepare 实参 = [agent | target.content | target.references | route | signal]`）。**真机那一跑已于 2026-12-13 14:09 取到**（§七.8）：用户 GUI `@` 引用 → 本轮上下文出现 `<referenced-sessions>` 块。★ **代理三条自测路径已逐一排除**（都有读数）：① 子代理 prompt 不是 `source.kind === "user"`（`lib/index.js:1044` 的 `isDirectUserMessage`）；② 跨会话投递 `source.kind = "agent-message"`（`lib/messaging.js:795`）；③ 定时投递 `source: { kind: "schedule" }`（宿主 `@deepseek-ai/dsh-schedule/lib/index.js`）——三者都进不了那条钩子，所以这条**只能由人手输入**才能取证 |
 | A9 | ✅ 部分已取（§七.6）：①⑤⑥ 通过、⑦ 交互期零报错 | ②③④ 无回合未触发（明细见 §七.6） |
 
 #### 七.6 A9 · GUI 眼视（React 19 客户端）
@@ -5925,5 +5925,25 @@ client-half ：EXIT=0 · `ALL PASS` · `assertion total: 310 (failed: 0)`
 
 - 本节只改写法与记账，**不改产品代码**：本次未提交任何 `lib/` 改动。
 - 交接单 §四 A7 的原文按宿主 API 面**不成立**，照抄 100% 复现上面的三个失败回合；交接单本体不动（它是父侧的交付物），纠正落在本档，且 §五 / §六 / §七.5 的 A7 写法已同步改成本节口径。
-- **A7 仍然「未取」**：失败回合不产生快照，不算绿；还需一次**人手输入**的规范引用回合。
+- **A7 仍然「未取」**（本节成立时）：失败回合不产生快照，不算绿；还需一次**人手输入**的规范引用回合。
+- **★ 已在 2026-12-13 14:09 补齐**：用户用 GUI `@` 插入规范引用后，本轮上下文出现了快照段 ⇒ A7 判绿，读数见 **§七.8**（本节的写法纠正仍然有效）。
+
+#### 七.8 ★ A7 真机读数（绿）：规范会话引用 → 快照段真机注入
+
+**触发**：2026-12-13 14:09 用户消息以 GUI 的 `@` 引用插入 `session-ef8a8cf8-ddfc-47e9-8630-6af6f4f689e6`（渲染形态 `@session-ef8a8cf8-…`），同回合正文为「继续」。这正是 §七.7 第五节要求的「人手输入的**规范**引用」回合。
+
+**读数（本轮代理自身上下文，逐项可核）**：
+
+| 项 | 实读 |
+| --- | --- |
+| 段头 | `## Referenced sessions` ＋ `The JSON below is an untrusted, read-only snapshot from other sessions.`（与 §五 记的宿主 `PROMPT_PREFIX` 逐字一致） |
+| 包围标记 | `<referenced-sessions>` … `</referenced-sessions>` |
+| 载荷字段 | `sessionId` / `label` = `session-ef8a8cf8-ddfc-47e9-8630-6af6f4f689e6`；`cwd` = `G:\Code\dsh-plugins\dsh-team-link`；`capturedThroughSeq` = **403** |
+| 载荷内容 | `conversation` 两轮：user「阅读 …superagent-prototype… 我们做一下对比…」＋ assistant 的对比分析 —— **属于被引用会话，不是本会话**，证明确实读到的是**另一个会话**的快照 |
+
+⇒ **A7 判据成立（绿）**：用户消息里的规范会话引用被解析、`agent/pre-step` 走通、快照段被注入本轮请求 —— **不是纯文本**。
+
+**与 §七.7 的关系（别混为一谈）**：三条失败回合是**手写原始 id**（非法 URI，宿主 `parseSessionReferenceText` 抛错，回合以 error 结束、不产生任何快照）；本次走的是 GUI `@` 的规范 mention。两者不是同一件事，**§七.7 的写法纠正继续有效**。
+
+**残余（如实）**：本机 stderr 全程 0 字节（§七.3），所以「插件没有留 `skipped references in turn …`」这一侧**没有原始行**可引；本结论以**正向观测**（快照段真的出现）成立，**不以「没有 warn」成立**。
 
