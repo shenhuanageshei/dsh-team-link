@@ -9563,8 +9563,12 @@ const oneNoRegisterLines = (await oneEnv.tool("team_link_roster").execute({ acti
 const onePathLines = (await u7NoPathEnv.tool("team_link_roster").execute({ action: "get" }, execFor(u7NoPathEnv.senderAgent))).split("\n");
 const oneUnwritableLines = (await u12Env.tool("team_link_roster").execute({ action: "get" }, execFor(u12Env.senderAgent))).split("\n");
 const oneCorruptLines = (await u11Env.tool("team_link_roster").execute({ action: "get" }, execFor(u11Env.senderAgent))).split("\n");
-check("🔵#3 ★ 负相（控制项：不冒充红相）: 并陈**只**发生在两因并存时 —— 四种单因形态逐字不变（no-register / 路径解析失败 / 文件不可写 / 文件损坏 各一行，无「另：」）",
-	oneNoRegisterLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：no-register`
+// ★ 批 2a（设计档 docs/2026-12-13-panel-activities-design.md §5.2 · 用户裁决 D2）：**这一条**按设计档
+// 明确要求改准 —— 服务在场却注册不出本命名空间、落点路径已解析成功、文件侧没出过事（= 本机首启
+// 实测形态，报文**不带**「；另：」后缀）时，落点行从「⚠ 仅进程内存（重启即失）—— 原因：no-register」
+// 改成「尚无数据（首次写入会落盘到 <绝对路径>）」；`kind` 仍是 memory。其余三态逐字不变。
+check("🔵#3 ★ 负相（控制项：不冒充红相）: 并陈**只**发生在两因并存时 —— 单因形态各一行、无「另：」；其中 no-register 那一态经批 2a §5.2 改成「尚无数据 ＋ 目标绝对路径」（文件态 / 不可写 / 损坏三条逐字不变）",
+	oneNoRegisterLines[0] === `存储：尚无数据（首次写入会落盘到 ${path.join(oneEnv.policyHome, "team-link", "policy.json")}）`
 		&& onePathLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：路径解析失败`
 		&& oneUnwritableLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：文件不可写`
 		&& oneCorruptLines[0] === `⚠ 存储：仅进程内存（重启即失）—— 原因：文件损坏（不覆盖；请人工处理）`);
@@ -9852,12 +9856,13 @@ const pnRows = pnRowsOf(pnCall);
 const pnRowHas = (row, needle) => Array.isArray(row?.lines) && row.lines.some((line) => line.includes(needle));
 const pnVerdictRows = pnRows.filter((row) => pnRowHas(row, "verdict="));
 const pnUnreadRows = pnRows.filter((row) => pnRowHas(row, "未读"));
-// 预算不变量（§3.0 ④）：**一次渲染 = 一次路由调用 = 与工具面同一个「≤12 次面读」**。
+// 预算不变量（§3.0 ④）：**一次渲染 = 一次路由调用**。★ 批 2a（裁决 B，设计档 §6.2）起，面板这一次渲染
+// 除了会话池那 12 行，还要读**调用方自己**的会话面那一次（收件段）⇒ 恰 13 次；工具面仍守 ≤12。
 const pnBudgetMark = pnEnv.query.surfaceReads.length;
 await pnCallOn(pnEnv, "?session=session-self");
 const pnBudgetReads = pnEnv.query.surfaceReads.length - pnBudgetMark;
-check("W7: 读窗内的行有真 verdict、窗口外的行**显示为未读**（两集合都不空、不相交，合起来正是全部会话面行）；且这一次渲染的**面读预算恰 12 次**（16 个会话面行 ⇒ 与工具面同一个 ≤12 的不变量）",
-	pnVerdictRows.length === 12 && pnUnreadRows.length === PN_ALL.length - 12 && pnVerdictRows.every((row) => !pnRowHas(row, "未读")) && pnUnreadRows.every((row) => !pnRowHas(row, "verdict=")) && pnBudgetReads === 12);
+check("W7: 读窗内的行有真 verdict、窗口外的行**显示为未读**（两集合都不空、不相交，合起来正是全部会话面行）；且这一次渲染的**面读预算恰 13 次（会话池 12 ＋ 调用方自己 1）**（16 个会话面行 ⇒ 与工具面同一个 ≤12 的不变量）",
+	pnVerdictRows.length === 12 && pnUnreadRows.length === PN_ALL.length - 12 && pnVerdictRows.every((row) => !pnRowHas(row, "未读")) && pnUnreadRows.every((row) => !pnRowHas(row, "verdict=")) && pnBudgetReads === 13);
 check("W7: 未读行那句「未读」点名的是**本面板**的窗口（不借列表工具的措辞，也不给一个没读过的 verdict）",
 	pnUnreadRows.length > 0 && pnUnreadRows.every((row) => row.lines.some((line) => line.includes("未读") && line.includes("本面板"))));
 const pnTail = pnSeg(pnCall.json, "sessions")?.tail;
@@ -9867,7 +9872,7 @@ const pnMark2 = pnEnv.query.surfaceReads.length;
 const pnPage2 = await pnCallOn(pnEnv, "?session=session-self&offset=12");
 const pnReads2 = pnEnv.query.surfaceReads.length - pnMark2;
 check("W7: 翻页只读 —— offset=k 只换一个读窗（第二页读到剩下的行、预算照旧 ≤12），且这一次同样零写",
-	pnPage2.status === 200 && pnReads2 === PN_ALL.length - 12 && pnRowsOf(pnPage2).filter((row) => pnRowHas(row, "verdict=")).length === PN_ALL.length - 12 && (await readFile(pnFile, "utf8")) === pnBytesBefore && (await stat(pnFile)).mtimeMs === pnMtimeBefore);
+	pnPage2.status === 200 && pnReads2 === PN_ALL.length - 12 + 1 && pnRowsOf(pnPage2).filter((row) => pnRowHas(row, "verdict=")).length === PN_ALL.length - 12 && (await readFile(pnFile, "utf8")) === pnBytesBefore && (await stat(pnFile)).mtimeMs === pnMtimeBefore);
 const pnBadPage = await pnCallOn(pnEnv, "?session=session-self&offset=999");
 check("W7 边界: offset 越界 ⇒ 4xx + 可读的原因（面板会把它显示成「面板数据不可用」），而不是静默给一页空数据",
 	pnBadPage.status === 400 && typeof pnBadPage.json?.error === "string");
@@ -16822,6 +16827,80 @@ check("批 AA · AA3 换届后看门狗 targets 重算（红相＝只移交退�
 	aaOld !== undefined && aaOld.watcherSession === "s-c2" && JSON.stringify(aaOld.targets) === JSON.stringify(["s-w2"]) && aaOld.expiresAt === 1500
 		&& aaCur !== undefined && JSON.stringify(aaCur.targets) === JSON.stringify(["s-w2"]) && aaCur.expiresAt === 5000
 		&& aaNext.find((row) => row.id === "wd-other").targets[0] === "y");
+
+// ===========================================================================
+// 批 2a · Stage 2（设计档 docs/2026-12-13-panel-activities-design.md §5.2 · 用户裁决 D2）：
+// 落点行**第五种**形态 —— 「存储：尚无数据（首次写入会落盘到 <绝对路径>）」，判据
+// `serviceObserved && policyPath.ok && fileReason === null && !fileUsable`（= 本机首启实测形态：
+// 服务在场却注册不出 team-link 命名空间、落点路径已解析成功、文件侧没出过事、文件还没证明可用）。
+// `kind` 仍是 memory（不谎报已落盘）；文件态 / 不可写 / 损坏 / 两因并存四条逐字不变（既有 🔵#3
+// 那一条已按设计档 §5.2 改准，其余三条一字未动）。
+// ===========================================================================
+const pm2NewLine = oneNoRegisterLines[0];
+const pm2NewStatus = (await statusCall(oneEnv, {})).split("\n")[0];
+const pm2Target = path.join(oneEnv.policyHome, "team-link", "policy.json");
+check("§5.2 落点第五态（roster ＋ status 两个读面逐字同形）: 服务在场却注册不出本命名空间、路径已解析、文件侧没出过事、文件还没证明可用 ⇒ 「存储：尚无数据（首次写入会落盘到 <绝对路径>）」；文案带**绝对路径**、**不带**「；另：」后缀（本机首启实测形态）、也不自称已落盘（不是「⚠ 仅进程内存」那一句）",
+	pm2NewLine === `存储：尚无数据（首次写入会落盘到 ${pm2Target}）` && pm2NewStatus === pm2NewLine
+		&& path.isAbsolute(pm2Target) && !pm2NewLine.includes("；另：") && !pm2NewLine.includes("重启即失") && !pm2NewLine.includes("⚠"));
+check("§5.2 ★ 负相（不冒充）: 新文案**只**出现在那一态 —— 两因并存（no-register ＋ 文件损坏）那一行仍是旧的并陈句，与本条那串逐字不同（文件态 / 不可写 / 损坏三条由既有 🔵#3 那一条逐字锁住）",
+	twoRosterLines[0] === "⚠ 存储：仅进程内存（重启即失）—— 原因：no-register；另：文件损坏（不覆盖；请人工处理）" && twoRosterLines[0] !== pm2NewLine);
+
+// ===========================================================================
+// 批 2a · Stage 1（设计档 docs/2026-12-13-panel-activities-design.md §6.2 / D5-B）：面板载荷的
+// 「inbox」段 —— 三态夹具（**有未读** / **无未读** / **无会话身份**）＋ 与「team_link_team_read」
+// 收件视图的**同源对照**（同一份会话面 ⇒ 面板每一行逐字出现在工具那条视图里；两处打架＝缺陷）。
+// ★ 面读预算（设计档 §6.2 的**裁决 B**，用户 2026-12-13 点板）：窗口**保持 12 行**（分页语义与全部
+//   既有分页断言一字不动），收件段如实多读**调用方自己**那一次 ⇒ 本次渲染恰 **13** 次面读
+//   （会话池 12 ＋ 调用方自己 1）。W7 那一条因此只改「12→13」这一个数字与句中措辞。
+// ===========================================================================
+const pnInboxNow = Date.now();
+/** 收件段夹具：调用方**自己**的会话面 —— t-8 之后有一条 assistant 消息（我已反应 ⇒ 不进收件段），
+ * t-7 之后没有任何 assistant 消息（尚无后续反应 ⇒ 进收件段）。team_read 的收件视图两种都列。 */
+const pnInboxSelfEvents = [
+	{ type: "user/message", seq: 1, time: pnInboxNow - 6 * 60000, data: { id: "self-u2", role: "user", source: { kind: "agent-message", form: "relay", senderSessionId: "session-pn-worker" }, content: [{ type: "text", text: "📨 [跨会话消息 · 来自 session-pn-worker]\nref=t-8 第二件事" }] } },
+	{ type: "assistant/message", seq: 2, time: pnInboxNow - 5 * 60000, data: { turn: 1, step: 1, message: { id: "self-a1", role: "assistant", source: { kind: "model", provider: "p", model: "m" }, content: [{ type: "text", text: "收到" }] } } },
+	{ type: "user/message", seq: 3, time: pnInboxNow - 4 * 60000, data: { id: "self-u1", role: "user", source: { kind: "agent-message", form: "relay", senderSessionId: "session-pn-worker" }, content: [{ type: "text", text: "📨 [跨会话消息 · 来自 session-pn-worker]\nref=t-7 请复核 §3 的行号（定向发给我）" }] } },
+];
+/** 同一份夹具的「无未读」变体：再补一条 assistant 消息 ⇒ 两种 ref 消息都已有后续反应。 */
+const pnInboxQuietEvents = [...pnInboxSelfEvents, { type: "assistant/message", seq: 4, time: pnInboxNow - 60000, data: { turn: 2, step: 1, message: { id: "self-a2", role: "assistant", source: { kind: "model", provider: "p", model: "m" }, content: [{ type: "text", text: "都回了" }] } } }];
+const pnInboxSelfId = "session-self";
+/** 一份「其它会话面照旧 ＋ 自己那面换成给定事件」的事件表。 */
+const pnInboxEvents = (selfEvents) => ({ ...Object.fromEntries(PN_ALL.map((id) => [id, pnRecentEvents(id)])), [pnInboxSelfId]: selfEvents });
+// 这份面板夹具的 `<ws>/team/panel-team/tasks.md` 在本进程前面某一批已被 `rmSync(TEAM_TMP)` 清掉
+// （见 :12635 那一行），所以这里**自己重建**一份最小台账 —— 收件段要的是「任务号 → 团队」的唯一归属，
+// 而归属正是从这一份 tasks.md 派生的（文件不存在 ⇒ 归属不可判、team 为 null，这条判据就会假红）。
+await mkdir(path.dirname(pnTasksPath), { recursive: true });
+await writeFile(pnTasksPath, [
+	"1 | 2026-09-26T21:10:02.123Z | session-lead | plan | t-7 | 让 worker-b 复核 §3 的行号",
+	"2 | 2026-09-26T21:12:44.001Z | session-wb | claim | t-7 | 接了，预计 10 分钟",
+	"3 | 2026-09-26T21:30:00.000Z | session-lead | plan | t-8 | 第二件事",
+].join("\n") + "\n", "utf8");
+const pnInboxEnv = pnSetup({ eventsBySession: pnInboxEvents(pnInboxSelfEvents) });
+await waitForChain(pnInboxEnv, 1);
+const pnInboxCall = await pnCallOn(pnInboxEnv, "?session=" + pnInboxSelfId);
+const pnInboxSeg = pnSeg(pnInboxCall.json, "inbox");
+const pnInboxReadOut = String(await pnInboxEnv.tool("team_link_team_read").execute({ team: PN_TEAM }, execFor(pnInboxEnv.senderAgent)));
+check("§6.2 / D5-B 收件段（有未读）: 面板载荷多出 inbox 段且 present:true —— 只收**入站**且「带 ref=t-<n> 且尚无后续反应」的那一条（t-7）；团队归属唯一（panel-team，来自该队的 tasks.md）；发送者 / 时间 / 正文都带出来",
+	pnInboxSeg?.present === true && Array.isArray(pnInboxSeg.rows) && pnInboxSeg.rows.length === 1
+		&& pnInboxSeg.rows[0].task === "t-7" && pnInboxSeg.rows[0].team === PN_TEAM
+		&& pnInboxSeg.rows[0].sender === "session-pn-worker" && typeof pnInboxSeg.rows[0].time === "number"
+		&& Array.isArray(pnInboxSeg.lines) && pnInboxSeg.lines.length === 1 && pnInboxSeg.lines[0].startsWith("- t-7 ← "));
+check("§6.2 同源对照（★ 两处读数打架＝缺陷）: 同一份会话面下，收件段给出的每一条行都**逐字**出现在 team_link_team_read 的收件视图里；且「我已经回过」的 t-8 **不**进面板收件段（team_read 那条视图两种都列 —— 面板按 §6.3 收窄到「定向发给我且尚无反应」）",
+	pnInboxSeg !== undefined && pnInboxSeg.lines.length > 0 && pnInboxSeg.lines.every((line) => pnInboxReadOut.includes(line))
+		&& !pnInboxSeg.lines.some((line) => line.includes("t-8")) && pnInboxReadOut.includes("t-8"));
+check("§6.2 / D5-B 载荷只做**加法**: 既有七项（placementLine / form / teams / pending / watchdogs / tasksTail / sessions）的键一个不少，键集只多一项 inbox",
+	pnInboxCall.json !== null && JSON.stringify(Object.keys(pnInboxCall.json).sort()) === JSON.stringify(["form", "generatedAt", "inbox", "ok", "pending", "placementLine", "sessions", "tasksTail", "teams", "watchdogs"]));
+const pnInboxQuietEnv = pnSetup({ eventsBySession: pnInboxEvents(pnInboxQuietEvents) });
+await waitForChain(pnInboxQuietEnv, 1);
+const pnInboxQuietCall = await pnCallOn(pnInboxQuietEnv, "?session=" + pnInboxSelfId);
+const pnInboxQuietSeg = pnSeg(pnInboxQuietCall.json, "inbox");
+check("§6.2 收件段三态②（无未读）: 每个带 ref 的入站消息之后都已有 assistant 消息 ⇒ 段仍是 present:true（读了、读到了空），行数为 0，且**明确说出窗口与判据**（不静默留空）",
+	pnInboxQuietSeg?.present === true && Array.isArray(pnInboxQuietSeg.rows) && pnInboxQuietSeg.rows.length === 0
+		&& Array.isArray(pnInboxQuietSeg.lines) && pnInboxQuietSeg.lines.length === 1 && pnInboxQuietSeg.lines[0].includes("没有"));
+const pnInboxAnonCall = await pnCallOn(pnInboxEnv, "");
+check("§6.2 收件段三态③（无会话身份）: ?session= 缺席 ⇒ present:false ＋ unavailable.reason 点名「会话身份」（与 sessions 段同一句降级：面板不猜「我是谁」、不用空数据算读数）",
+	pnInboxAnonCall.json?.inbox?.present === false && typeof pnInboxAnonCall.json?.inbox?.unavailable?.reason === "string"
+		&& pnInboxAnonCall.json.inbox.unavailable.reason.includes("会话身份"));
 
 rmTestRoot();
 

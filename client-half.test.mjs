@@ -1339,10 +1339,14 @@ if (sessionToolsSurfacePresent) {
 	// 处于哪一相取决于这条 shell 有没有 fetch（loading / 取数失败），所以那一格按「二者之一」判，
 	// 其余每一格仍是逐字的严格相等。
 	const bodyClasses = allClasses(modal);
-	check("§4.3.2: the body follows the design's order — header count, search, list/empty, bounded note, live line, the read-only team panel, with the footer last",
-		bodyClasses.slice(0, 5).join(",") === "dshsl-st-count,dshsl-st-search,dshsl-st-empty,dshsl-st-live,dshsl-pn"
-			&& (bodyClasses[5] === "dshsl-pn-loading" || bodyClasses[5] === "dshsl-pn-fail")
-			&& bodyClasses.slice(6).join(",") === "dshsl-pn-refresh,dshsl-st-foot,dshsl-st-range,dshsl-st-close");
+	// ★ 批 2a（设计档 docs/2026-12-13-panel-activities-design.md §5.1 · 用户裁决 D1）：**这一条随单滚动区改准**
+	// —— 会话列表（这一相是空态句）＋ 状态行 ＋ 团队面板现在被**同一个** `div.dshsl-st-scroll` 收进去
+	// （§5.1 第 2 条要求的就是这个容器），所以「文档顺序」里多出这一个容器类；顺序本身（计数 → 搜索 →
+	// 滚动区[空态/列表 → 状态行 → 面板] → 页脚）一字未变，页脚仍在最后。
+	check("§4.3.2: the body follows the design's order — header count, search, then the single scroll region (list/empty, live line, the read-only team panel), with the footer last",
+		bodyClasses.slice(0, 6).join(",") === "dshsl-st-count,dshsl-st-search,dshsl-st-scroll,dshsl-st-empty,dshsl-st-live,dshsl-pn"
+			&& (bodyClasses[6] === "dshsl-pn-loading" || bodyClasses[6] === "dshsl-pn-fail")
+			&& bodyClasses.slice(7).join(",") === "dshsl-pn-refresh,dshsl-st-foot,dshsl-st-range,dshsl-st-close");
 	check("§4.3.2: the header carries the current count", treeText(treeByClass(openedTree, "dshsl-st-count")) === fill(tZh("sessionToolsCount"), "count", 0));
 	check("§4.3.2: the search box is a labelled search input", treeByClass(openedTree, "dshsl-st-search").props.type === "search" && treeByClass(openedTree, "dshsl-st-search").props["aria-label"] === tZh("sessionToolsSearch"));
 
@@ -1831,8 +1835,14 @@ if (panelSurfacePresent) {
 	// --- 可读性重设计（2026-09-29）：高度上限 ＋ 层级 ＋ 默认折叠 ------------------
 	// 起因是**真机反馈**（owner 截图）：「超长文字弹窗超长，而且文字太密集太多根本不知道应该
 	// 看哪里」。下面五条各钉住一条用户要求，且都不解析宿主字节（客户端只做呈现）。
-	check("可读性① 面板有高度上限（弹窗不再随内容无限长）: .dshsl-pn 同时给了 max-height 与 overflow-y:auto —— 本地视觉夹具读数 452×941 → 452×425",
-		/\.dshsl-pn\{[^}]*max-height:/.test(pnCssText) && /\.dshsl-pn\{[^}]*overflow-y:auto/.test(pnCssText));
+	// ★ 批 2a（设计档 docs/2026-12-13-panel-activities-design.md §5.1 · 用户裁决 D1）：**这一条随单滚动区
+	// 改准** —— 高度上限从面板自己（`.dshsl-pn` 的 46vh）挪到「会话列表 ＋ 团队面板」共用的那一个滚动
+	// 容器（`.dshsl-st-scroll` 的 min(60vh,640px)）；原来的两个 46vh 上限分别计算、最坏叠成 92vh 正是
+	// 用户报的「两根滚动条」，所以 `.dshsl-pn` 与 `.dshsl-st-list` 都不再有 max-height。用户要求
+	// （「弹窗不再随内容无限长」）本身一字未变，变的是它由谁提供。
+	check("可读性① 面板有高度上限（弹窗不再随内容无限长）: 上限由**唯一**的滚动容器 .dshsl-st-scroll 给（max-height:min(60vh,640px) ＋ overflow-y:auto），.dshsl-pn 与 .dshsl-st-list 都不再有 max-height（两个 46vh 叠成 92vh 的那两根滚动条已去掉）",
+		/\.dshsl-st-scroll\{[^}]*max-height:min\(60vh,640px\)/.test(pnCssText) && /\.dshsl-st-scroll\{[^}]*overflow-y:auto/.test(pnCssText)
+			&& !/\.dshsl-pn\{[^}]*max-height:/.test(pnCssText) && !/\.dshsl-st-list\{[^}]*max-height:/.test(pnCssText));
 	const pnFontSizeOf = (cls) => {
 		const match = pnCssText.match(new RegExp("\\." + cls + "\\{[^}]*font-size:(\\d+)px"));
 		return match === null ? null : Number(match[1]);
@@ -1932,6 +1942,48 @@ if (panelSurfacePresent) {
 }
 
 windowStub.location.pathname = pathnameBefore;
+
+// ===========================================================================
+// 批 2a · Stage 2（设计档 docs/2026-12-13-panel-activities-design.md §5.1 · 用户裁决 D1）：
+// **单滚动区** —— 会话列表与团队面板共用**一个** `[data-scroll-owner="session-tools"]` 容器；
+// `.dshsl-pn` 与 `.dshsl-st-list` 两个选择器都**不再**有 max-height（设计档 §八 第 6 条逐条对应）。
+// 判据钉的是「DOM 里恰一个 ＋ 两个旧滚动容器都不是滚动容器 ＋ 列表与面板真的在同一个容器里」，
+// 不是「某个 class 出现过」—— 后者在修复前也能假绿。
+// ===========================================================================
+const stage2Css = String(styleTags[0].textContent);
+const stage2Dialog = mount(pnTools9.makeSessionToolsDialog(scene(popularList, NO_WORKSPACES), primitivesStub), { t: tZh, onClose() {}, panel: { phase: "ready", payload: panelPayload }, onRefresh() {}, onPage() {} });
+const stage2Tree = flatten(stage2Dialog.tree);
+/** 收集一棵 flatten 后的树里所有带该 `data-scroll-owner` 的元素（滚动容器计数用）。 */
+const nodesOwnedBy = (tree, owner) => {
+	const out = [];
+	const walk = (node) => {
+		if (node === null || node === undefined || typeof node !== "object") return;
+		if (Array.isArray(node)) { for (const child of node) walk(child); return; }
+		if (node.props !== undefined && node.props["data-scroll-owner"] === owner) out.push(node);
+		walk(node.children);
+	};
+	walk(tree);
+	return out;
+};
+/** 该子树里有没有 className 命中这一个类的元素。 */
+const subtreeHasClass = (node, className) => {
+	if (node === null || node === undefined || typeof node !== "object") return false;
+	if (Array.isArray(node)) return node.some((child) => subtreeHasClass(child, className));
+	const names = node.props === undefined || node.props.className === undefined ? "" : String(node.props.className).split(/\s+/);
+	if (names.indexOf(className) !== -1) return true;
+	return subtreeHasClass(node.children, className);
+};
+const stage2Owners = nodesOwnedBy(stage2Tree, "session-tools");
+check("§5.1 单滚动区: DOM 里带 data-scroll-owner=\"session-tools\" 的滚动容器**恰一个**，它就是 .dshsl-st-scroll（设计档 §八 第 6 条；修复前：零个 —— 两个 46vh 各自滚动）",
+	stage2Owners.length === 1 && stage2Owners[0].props.className === "dshsl-st-scroll");
+check("§5.1 单滚动区: 会话列表（.dshsl-st-list）与团队面板（.dshsl-pn）都在**这同一个**容器里 —— 两者不再各自滚动（修复前两条都是 max-height 滚动容器，最坏叠成 92vh）",
+	stage2Owners.length === 1 && subtreeHasClass(stage2Owners[0].children, "dshsl-st-list") && subtreeHasClass(stage2Owners[0].children, "dshsl-pn"));
+check("§5.1 单滚动区: 搜索框、计数行与页脚留在滚动区**外**（设计档 §5.1 第 4 条：现状不变）",
+	stage2Owners.length === 1 && !subtreeHasClass(stage2Owners[0].children, "dshsl-st-search") && !subtreeHasClass(stage2Owners[0].children, "dshsl-st-count") && !subtreeHasClass(stage2Owners[0].children, "dshsl-st-foot"));
+check("§5.1 单滚动区 CSS: .dshsl-st-scroll 是唯一的滚动容器（max-height:min(60vh,640px) ＋ overflow-y:auto ＋ overscroll-behavior:contain），且 .dshsl-pn 与 .dshsl-st-list 两条规则都**没有** max-height、也不再把 overflow 设成自动（两个 46vh 上限就是这么去掉的）",
+	/\.dshsl-st-scroll\{[^}]*max-height:min\(60vh,640px\)[^}]*overflow-y:auto[^}]*overscroll-behavior:contain/.test(stage2Css)
+		&& !/\.dshsl-pn\{[^}]*max-height:/.test(stage2Css) && !/\.dshsl-pn\{[^}]*overflow-y:auto/.test(stage2Css)
+		&& !/\.dshsl-st-list\{[^}]*max-height:/.test(stage2Css) && !/\.dshsl-st-list\{[^}]*overflow:auto/.test(stage2Css));
 
 console.log("");
 if (failures === 0) console.log("ALL PASS");
