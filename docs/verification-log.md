@@ -6022,4 +6022,5 @@ $ node test/adaptation-030.test.mjs
 - **运行时（新 boot `2026-12-14T12-28-50-113Z-19120`，端口 52948）**：`/team-link/panel` → **401**、`/team-link/export` → **401**、`/team-link/nope` → **404**（插件装载、准入在位）；`team_link_status` 实调成功（首行「存储：文件 C:\Users\jufds\.dsh\team-link\policy.json」、读卡 855 ms）；`team_link_roster action=alerting team=test01`（D7 新动词）实调成功并读到每队一份的提醒设置。
 - **套件**：`node host-half.test.mjs` → `ALL PASS` / `1859 (failed: 0)` / EXIT=0；`node client-half.test.mjs` → `ALL PASS` / `379 (failed: 0)` / EXIT=0。
 - **★ 查出一处我方测试债（不是宿主不兼容）**：`node test/adaptation-030.test.mjs` 首跑 **PASS 7 / 8 · FAIL 1** —— `A5 路由：… 实际注册的路由数：期望 2，实得 3`。原因是 D7 加了第三条路由（`POST /team-link/alerting`）而 A5 还按「两条读路由」写死。已改准：三条都 `exact` / `auth:"required"` / 三参 handler；两条读路由仍按原样验（POST→405、peer undefined/null→503）；写路由另验（GET→405、peer 缺失→503）。改后 **PASS 8 / 8 · FAIL 0**。
-- **结论**：0.3.0-rc.2 上插件**仍适配**（装载、三条路由、两套件、定向断言、工具实调全过）。**未做**：GUI 眼视（Web 入口需浏览器 cookie，本次无 token）—— 会话面板两段与「提醒设置」在 rc.2 上的呈现未逐屏看；如有异常以用户眼视为准。
+- **结论**：0.3.0-rc.2 上插件**仍适配**（装载、三条路由、两套件、定向断言、工具实调全过）。
+- **GUI 眼视（用户 2026-12-14 20:4x 确认）**：用户在 rc.2 桌面上看过会话面板两段与「提醒设置」，原话「**我看了，没问题**」⇒ 这一格补绿；rc.2 换代复核**闭环**。
