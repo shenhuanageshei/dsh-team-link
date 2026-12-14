@@ -6013,3 +6013,13 @@ $ node test/adaptation-030.test.mjs
 | §八 12 旧弹窗单滚动条 | 用户 23:1x 眼视确认原话：「弹窗不再顶满整屏、只有一根滚动条」「底部那三个按钮始终看得见」（夹具侧同时有 `§5.1 单滚动区` 四条断言 ＋ `可读性①` 改准兜底） | **通过** |
 
 **两轮真机反馈 → 两次修复**：① `6e43083` 稳定显示（原「空段消失」）→ ② `29f7ac9` 成员门（原「工作区有团队就显示」过头）。两轮都由用户真机发现，套件当时是绿的 —— 这是「夹具覆盖不到的语义错」，已记为本轮的教训：**空态与可见性要按『谁在看』定义，不能只按『数据有没有』定义**。
+
+## 2026-12-14 20:3x · DSH 0.3.0-rc.2 换代复核（静态 ＋ 运行时 ＋ 套件）
+
+- **换代事实**：`contractWatch` → `platformVersion: 0.3.0-rc.2`（`versionSource: plugin-manager` → `@deepseek-ai/dsh-base@0.3.0-rc.2`）；10 条静态锁 **10/10 ok**。
+- **新 asar 布局**（rc.2 起 `app.asar` 244 MB、`dsh/` 在包内，`app.asar.unpacked/dsh/node_modules/@deepseek-ai` 只剩 6 个原生包）：直接读包头 `files` 表确认 —— `dsh-app-boot` / `dsh-client-ui-session-panel` / `dsh-session-reference` / `dsh-host-webserver` 版本**均 0.3.0-rc.2**。
+- **符号面仍在**（对 244 MB `app.asar` 字节扫描）：`agent/pre-step` 180 处 · `sessionReferenceResolver` 118 · `sessionPanelActivities` 83 · `prepareDirectMessages` 6 · `modelSelection` 251；`dsh-host-webserver/lib/index.js` 仍有 `auth` 与三参 `handler(req…`；`dsh-client-connection/lib/index.js` 仍有 `admit(`。★ **`requestRejection` 这一代不再出现** —— 我们是 `admit` 优先、`requestRejection` 只作老宿主兜底 ⇒ 无影响（`lib/read-surface.js` 的 `admissionRejection`）。
+- **运行时（新 boot `2026-12-14T12-28-50-113Z-19120`，端口 52948）**：`/team-link/panel` → **401**、`/team-link/export` → **401**、`/team-link/nope` → **404**（插件装载、准入在位）；`team_link_status` 实调成功（首行「存储：文件 C:\Users\jufds\.dsh\team-link\policy.json」、读卡 855 ms）；`team_link_roster action=alerting team=test01`（D7 新动词）实调成功并读到每队一份的提醒设置。
+- **套件**：`node host-half.test.mjs` → `ALL PASS` / `1859 (failed: 0)` / EXIT=0；`node client-half.test.mjs` → `ALL PASS` / `379 (failed: 0)` / EXIT=0。
+- **★ 查出一处我方测试债（不是宿主不兼容）**：`node test/adaptation-030.test.mjs` 首跑 **PASS 7 / 8 · FAIL 1** —— `A5 路由：… 实际注册的路由数：期望 2，实得 3`。原因是 D7 加了第三条路由（`POST /team-link/alerting`）而 A5 还按「两条读路由」写死。已改准：三条都 `exact` / `auth:"required"` / 三参 handler；两条读路由仍按原样验（POST→405、peer undefined/null→503）；写路由另验（GET→405、peer 缺失→503）。改后 **PASS 8 / 8 · FAIL 0**。
+- **结论**：0.3.0-rc.2 上插件**仍适配**（装载、三条路由、两套件、定向断言、工具实调全过）。**未做**：GUI 眼视（Web 入口需浏览器 cookie，本次无 token）—— 会话面板两段与「提醒设置」在 rc.2 上的呈现未逐屏看；如有异常以用户眼视为准。

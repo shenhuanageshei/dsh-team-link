@@ -1288,7 +1288,8 @@ settings **从一开始就已在场**时同理：命名空间若还是空的，�
 | 版本面 | 状态 | 建议 |
 | --- | --- | --- |
 | **Node.js** | ✅ **本版实测通过**：`>=22`（真机只验过宿主自带的 Node **v24.14.1**） | 用 **Node 22 及以上**（更低的下限我们没验过，见下面那句） |
-| **DSH 0.3.0-rc.1** | ⚠️ **0.7.0 源码适配完成，真机待验**：7 条 dsh peer 已叠加 0.3.0 分支；深链 route / 投影读面 / 路由 auth 的定向断言 7/7 通过。启动、深链快照、两条路由与 React 19 客户端尚未在 0.3.0 真机复验 | 用 **0.7.0**；不要把定向绿读成真机绿 |
+| **DSH 0.3.0-rc.2** | ✅ **0.8.0 换代复核通过**（2026-12-14）：`contractWatch` → `platformVersion=0.3.0-rc.2`、10/10 静态锁 ok；asar 内 app-boot / session-panel / session-reference / host-webserver 均 0.3.0-rc.2，关键符号仍在（`sessionPanelActivities` / `agent/pre-step` / `sessionReferenceResolver` / `modelSelection`）；运行时：插件已装载（会话面板 / 导出路由 401、未知路径 404）、`team_link_status` 与 `team_link_roster action=alerting` 实调正常；套件 host 1859/0、client 379/0。定向断言 `adaptation-030` 8/8（A5 已按「3 条路由」改准） | 用 **0.8.0** |
+| **DSH 0.3.0-rc.1** | ✅ **0.8.0 真机实测通过**（2026-12-13）：装载、三路由 401/401/404、深链快照、会话面板两段、提醒设置、React 19 客户端眼视，逐条由用户在桌面确认（读数见 `docs/verification-log.md` 的 rc.1 / 批 2a 各节） | 用 **0.8.0** |
 | **DSH 0.2.2-rc.5** | ✅ **0.6.3 真机实测通过**（2026-12-08 真机：0.2.2-rc.5 桌面版加载成功 · 12 个 `team_link_*` 工具在场 · `team_link_status` 实调返回完整状态卡 · 两条读路由在**没有浏览器 cookie 时回 401**（裁决来自 `connection.admit`），而不是 0.6.2 的 503）。0.7.0 保留旧宿主兜底；本批定向断言通过，全量复验待跑 | 用 **0.7.0**；需已真机验证的严格基线可暂留 **0.6.3** |
 | DSH 0.2.0-rc.1 – 0.2.2-rc.1 | ⚠️ 装得上（`engines.dsh` 区间覆盖它们），但本版**只**在 0.2.2-rc.5 上实测；这些宿主没有 `connection.admit` 时本版回退到 `requestRejection`（更老的 0.2.1 形状） | 用 **0.7.0**；出现异常先回 **0.6.3**（更老兜底见 0.6.1） |
 | 0.1.0-rc.6 – 0.1.7-rc.x | ❌ **本版会被兼容性闸门拒装**：0.6.2 起包自己声明 `engines.dsh: ">=0.2.0-rc.1"`，宿主的闸门**只**看这一条（peer 区间不再参与判定） | 老宿主请用 **0.6.1**（最后一批声明 `^0.1.x` peer 分支的版本） |
@@ -1438,7 +1439,7 @@ node client-half.test.mjs   # 浏览器半边：卡片渲染 / 降级路径 / �
 
 > **上一版（0.6.3，2026-12-08）**：**读路由准入的真机纠正** —— 0.6.2 的前提判断错了：它以为宿主自 0.2.2-rc.2 起「由平台在 handler 之前完成准入，并把 `peer` 当第三参数交进来」。实测 `@deepseek-ai/dsh-host-webserver@0.2.2-rc.5` 的 `WebRoute` 是 `handler: (req, res) => void | Promise<void>`、**没有 `auth` 字段**（`src/index.ts:52-57`；调用点 `lib/index.js:471` 就是 `responder.handler(req, res)`），而 `connection` 服务里 `requestRejection` **也还在**（`dsh-client-connection/lib/index.js:737`，正是 `admit` 的一层薄包装）⇒ 0.6.2 的两条读路由拿不到 `peer`、恒回 **503**（真机症状：「⚠ 面板数据不可用：面板路由返回 HTTP 503」）。0.6.3 把裁决做成三层：`peer` 直给 → `connection.admit(req)`（rc.5 的真实形状）→ `requestRejection(req)`（老宿主兜底）→ 三层都问不到才 503。**适配回归锁 2 条新增**（handler 只有两个参数时：已认证 ⇒ 200；`connection` 缺席 ⇒ 503）。**双套件实测**：host **1814** (failed: 0)、client **310** (failed: 0)。上一版 0.6.2 的内容见下一条。
 
-**最近一次发布：0.7.0（2026-12-13，DSH 0.3.0-rc.1 向前适配 + 深链快照 5 参修复；定向断言 7/7；0.3.0 真机与两套全量测试待验）**。上一版 **0.6.3（2026-12-08）** 的读路由准入真机纠正见上一条；完整历史与逐版验证口径见 [CHANGELOG.md](CHANGELOG.md)。
+**最近一次发布：0.8.0（2026-12-13，会话面板两段 + 只读载荷结构化 + 旧面板两处观感修正；DSH 0.3.0-rc.1 真机眼视通过；2026-12-14 在 0.3.0-rc.2 上换代复核通过）**。上一版 **0.6.3（2026-12-08）** 的读路由准入真机纠正见上一条；完整历史与逐版验证口径见 [CHANGELOG.md](CHANGELOG.md)。
 ---
 
 ## Credits

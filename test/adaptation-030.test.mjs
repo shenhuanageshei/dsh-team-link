@@ -334,18 +334,28 @@ await check("A5 路由：auth/第三参声明不变，peer 优先且 null/undefi
 		sessionQuery: {},
 	};
 	registerReadRoutes(ctx, {});
-	assertEqual(routes.length, 2, "实际注册的路由数");
-	assert(routes.every((route) => route.kind === "exact" && route.auth === "required" && route.handler.length === 3), "路由声明面不符");
-	async function statusWith(route, peer) {
+	// ★ 2026-12-14 批 D7 之后改准：读路由 2 条（export / panel）＋ 写路由 1 条（POST /team-link/alerting）⇒ 3 条。
+	//   「读路由 2 → 3」是**多了一条写路由**，不是读路由的声明面变了；下面把两类分开验。
+	assertEqual(routes.length, 3, "实际注册的路由数（2 条读 + 1 条写：D7 的 /team-link/alerting）");
+	assert(routes.every((route) => route.kind === "exact" && route.auth === "required" && route.handler.length === 3), "路由声明面不符（三条都该是 exact / auth:required / 三参 handler）");
+	const readRoutes = routes.filter((route) => route.path !== "/team-link/alerting");
+	const writeRoute = routes.find((route) => route.path === "/team-link/alerting");
+	assertEqual(readRoutes.length, 2, "两条读路由仍在（export / panel）");
+	assert(writeRoute !== undefined, "写路由 /team-link/alerting 必须注册");
+	async function statusWith(route, peer, method) {
 		let status;
-		await route.handler({ method: "POST", url: route.path }, { writeHead(code) { status = code; }, end() {} }, peer);
+		await route.handler({ method: method ?? "POST", url: route.path }, { writeHead(code) { status = code; }, end() {} }, peer);
 		return status;
 	}
-	for (const route of routes) {
+	for (const route of readRoutes) {
 		assertEqual(await statusWith(route, { id: "peer" }), 405, route.path + "：已准入 peer 应到 GET 方法门");
 		assertEqual(await statusWith(route, undefined), 503, route.path + "：undefined peer 不得绕过准入");
 		assertEqual(await statusWith(route, null), 503, route.path + "：null peer 不得绕过准入");
 	}
+	// 写路由：只认 POST ⇒ GET 走到方法门 405；peer 缺席 / null 与读路由同一套准入兜底（503）。
+	assertEqual(await statusWith(writeRoute, { id: "peer" }, "GET"), 405, "写路由：GET 应为 405（只认 POST）");
+	assertEqual(await statusWith(writeRoute, undefined, "POST"), 503, "写路由：undefined peer 不得绕过准入");
+	assertEqual(await statusWith(writeRoute, null, "POST"), 503, "写路由：null peer 不得绕过准入");
 });
 
 // ---------------------------------------------------------------------------
