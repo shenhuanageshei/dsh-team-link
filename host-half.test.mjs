@@ -617,6 +617,10 @@ function makeWorkspaceRegistry({ refuseAttach = false, registerThenRefuse = fals
 	const attached = [];
 	const detached = [];
 	const workspaces = [];
+	const mainDirectories = [];
+	const environments = new Map();
+	let workspaceSeq = 0;
+	let environmentSeq = 0;
 	const service = {
 		/**
 		 * 真机缺陷外的第二处宿主读数（§10.2.8.9 ② ①）——`dsh-workspace` 的**公开 getter**
@@ -636,10 +640,11 @@ function makeWorkspaceRegistry({ refuseAttach = false, registerThenRefuse = fals
 			creates.push(workspacePath);
 			const record = { path: normalize(workspacePath), sessionIds: [] };
 			const workspace = {
-				/** 归一化后的路径——模板 `:103` 把它写进 `meta.cwd`，`attachSession`
-				 * 也拿同一个值比对，所以「meta.cwd 来自 registry 而不是调用方原样
-				 * 透传」是**可观测**的，不是源码里的一句话。 */
-				path: record.path,
+				/** 0.4 域对象的身份与默认环境（Workspace 无 path）。 */
+				id: `workspace-${++workspaceSeq}`,
+				title: "stub workspace",
+				createdAt: 0,
+				updatedAt: 0,
 				get sessionIds() { return [...record.sessionIds]; },
 				async attachSession(sessionId) {
 					attached.push({ path: record.path, sessionId });
@@ -656,11 +661,23 @@ function makeWorkspaceRegistry({ refuseAttach = false, registerThenRefuse = fals
 				},
 				has: (sessionId) => record.sessionIds.includes(sessionId),
 			};
+			// 0.4.0-rc.1：Workspace 无 path，主目录从环境仓储按 defaultEnvironmentId 取。
+			// 旧宿主 0.3 的 path 回退由 test/adaptation-040.test.mjs 的 A3 独立夹具覆盖。
+			const environmentId = `env-${++environmentSeq}`;
+			environments.set(environmentId, record.path);
+			workspace.defaultEnvironmentId = environmentId;
 			workspaces.push(workspace);
 			return workspace;
 		},
 	};
-	return { service, creates, attached, detached, workspaces };
+	service.environments = {
+		mainDirectory(environmentId) {
+			mainDirectories.push(environmentId);
+			if (!environments.has(environmentId)) throw new Error(`stub workspace: unknown environment ${environmentId}`);
+			return environments.get(environmentId);
+		},
+	};
+	return { service, creates, attached, detached, workspaces, mainDirectories };
 }
 
 /** DEFECT-2 的端到端读数，按**会话 id** 配对（不按位置）：每个新建会话的 workspace
@@ -4863,7 +4880,7 @@ check("DEFECT-1 ③a 降级: agentPresets 缺席时继任者照常自建、换�
 // 与 DEFECT-1 同一条影响面：继任者也是 `createRootAgent` 建的 ⇒ 它同样要**挂进工作
 // 区**，否则换届之后用户在侧边栏里同样找不到新协调者，只能靠 `list_sessions` 或深链。
 // 判据与 ② 逐字共用（`workspaceBoundOnce`：按会话 id 配对，不看位置）。
-check("DEFECT-2 ③a 继任者: `successor:\"auto\"` 建出的会话同样挂进了工作区 —— workspace 恰建一次、`attachSession` 恰一次且 id === 继任者 id、`meta.cwd` 就是那份 workspace 的 path、成员名单里有它", workspaceBoundOnce(autoEnv) && autoEnv.workspaceRegistry.creates.length === 1 && autoEnv.workspaceRegistry.creates[0] === TEAM_WS && autoEnv.workspaceRegistry.attached.length === 1 && autoEnv.workspaceRegistry.attached[0].sessionId === autoId && autoEnv.workspaceRegistry.detached.length === 0);
+check("DEFECT-2 ③a 继任者: `successor:\"auto\"` 建出的会话同样挂进了工作区 —— workspace 恰建一次、`attachSession` 恰一次且 id === 继任者 id、`meta.cwd` 来自 workspace 的规范化主目录、成员名单里有它", workspaceBoundOnce(autoEnv) && autoEnv.workspaceRegistry.creates.length === 1 && autoEnv.workspaceRegistry.creates[0] === TEAM_WS && autoEnv.workspaceRegistry.attached.length === 1 && autoEnv.workspaceRegistry.attached[0].sessionId === autoId && autoEnv.workspaceRegistry.detached.length === 0);
 check("DEFECT-2 ③a 与 ② 同源: 两条路径的挂载读数是**同一个函数**产出的（`createRootAgent` 是全模块唯一的创建落点，auto 路径没有自己的第二份实现）", workspaceBindingOf(autoEnv).length === 1 && workspaceBindingOf(autoEnv)[0].id === autoId && autoEnv.creates.length === 1);
 const autoNoWsEnv = rotateEnv({ askScript: ["创建并交班"], omitWorkspaceRegistry: true, teams: handoffTeam(path.join(HANDOFF_WS, "noworkspace")) });
 const autoNoWsOut = await autoNoWsEnv.rotate.execute({ action: "prepare", team: "night-shift", role: "coordinator", successor: "auto", handoff: handoffAll }, execFor(autoNoWsEnv.senderAgent));
@@ -7165,7 +7182,7 @@ check("pin 换代（句柄幂等 · 控制项）: 同一个 `acquireScope` 句�
 // 真机缺陷 #2：那个会话**在盘上、cwd 也对**，但**没有工作区归属**——侧边栏按工作区
 // 分组时列不出它，用户得手动切工作区才找得到自己刚建出来的 worker。模板
 // `createWebhookSession` 做的是**完整时序**：`workspaceRegistry.create`（:96）→
-// `meta.cwd = workspace.path`（:103）→ `agents.create` → `workspace.attachSession`
+// `meta.cwd = workspace 的规范化主目录`（0.4：`environments.mainDirectory(defaultEnvironmentId)`；旧宿主 `workspace.path`）→ `agents.create` → `workspace.attachSession`
 // （:115）。所以判据不是「会话建出来了」，而是「它真的在那份工作区的成员名单里」，
 // 且写进 meta 的路径就是 registry 给的那一个。
 const wsEnv = teamSessionEnv({ askScript: ["创建"] });
@@ -7173,12 +7190,12 @@ const wsOut = await wsEnv.run("n=2 team=defect2 roles=worker-a,worker-b task=验
 check("DEFECT-2 ② 建/取工作区: `workspaceRegistry.create` 每个新会话**恰一次**，路径就是调用会话的 cwd（绝对）", wsOut.kind === "success" && wsEnv.workspaceRegistry.creates.length === wsEnv.creates.length && wsEnv.workspaceRegistry.creates.every((entry) => path.isAbsolute(entry) && entry === TEAM_WS));
 check("DEFECT-2 ② 挂进工作区: `attachSession` **恰一次**且 id 就是**这个会话自己的** id —— 不是「建完就不管了」", wsEnv.creates.length === 2 && workspaceBoundOnce(wsEnv) && workspaceBindingOf(wsEnv).every((row) => row.attached === 1));
 check("DEFECT-2 ② 判据是「侧边栏看得到」不是「盘上有会话」: 每个新会话真的在那份工作区的成员名单里（membership 才是分组所读的东西）", wsEnv.workspaceRegistry.workspaces.length === 2 && wsEnv.creates.every((options) => wsEnv.workspaceRegistry.workspaces.some((workspace) => workspace.has(options.sessionId))) && wsEnv.workspaceRegistry.detached.length === 0);
-// `meta.cwd` 必须取自 registry 的 `path`（模板 :103），不是把调用方 cwd 原样透传——
-// 真实 `attachSession` 拿会话 header 里 realpath 过的 cwd 与 workspace 记录比对，
-// 两者不同一就会被拒。让 registry 归一化出一个**不同的**路径，这个读数才可观测。
+// `meta.cwd` 必须取自 registry 的**规范化主目录**（0.4：环境仓储 `mainDirectory`；旧宿主 `workspace.path`），
+// 不是把调用方 cwd 原样透传——真实 `attachSession` 拿会话 header 里 realpath 过的 cwd
+// 与 workspace 记录比对，两者不同一就会被拒。让 registry 归一化出一个**不同的**路径，这个读数才可观测。
 const normWsEnv = teamSessionEnv({ askScript: ["创建"], workspaceRegistryOptions: { normalize: (workspacePath) => `${workspacePath}/` } });
 const normWsOut = await normWsEnv.run("n=1 team=defect2 roles=worker-a");
-check("DEFECT-2 ② meta.cwd 来自 workspace.path（模板 :103）: registry 归一化后的路径才是写进 meta 与 attach 的那一个，调用方 cwd 不是直通（源码里那句话可被行为观测）", normWsOut.kind === "success" && normWsEnv.workspaceRegistry.creates[0] === TEAM_WS && normWsEnv.creates[0].meta.cwd === `${TEAM_WS}/` && workspaceBoundOnce(normWsEnv));
+check("DEFECT-2 ② meta.cwd 来自 workspace 的规范化主目录（0.4：environments.mainDirectory；旧宿主 path）: registry 归一化后的路径才是写进 meta 与 attach 的那一个，调用方 cwd 不是直通（源码里那句话可被行为观测）", normWsOut.kind === "success" && normWsEnv.workspaceRegistry.creates[0] === TEAM_WS && normWsEnv.creates[0].meta.cwd === `${TEAM_WS}/` && workspaceBoundOnce(normWsEnv) && normWsEnv.workspaceRegistry.mainDirectories.length === normWsEnv.creates.length && normWsEnv.workspaceRegistry.workspaces.every((workspace) => Object.hasOwn(workspace, "path") === false));
 // 服务缺席是**唯一**允许跳过 workspace 面的分支（§10.3：不许为了它把模块级 inject
 // 撑大 ⇒ 走 `ctx.get`）。降级但绝不静默：会话照建照驱动，每个会话一行 warn。
 const noWsServiceEnv = teamSessionEnv({ askScript: ["创建"], omitWorkspaceRegistry: true });

@@ -4,6 +4,27 @@
 
 格式：每个版本按 **修了什么 → 为什么 → 怎么验证** 组织。凡涉及行为修复的条目都附**变异验证**证据（修复前必红 / 修复后全绿），这是本仓库的验收文化。
 
+## 0.9.0 — 2026-12-27（DSH 0.4.0-rc.1 向前适配：工作区主目录改走环境仓储）
+
+**一句话**：DSH 0.4 移除了 `Workspace.path`；插件新建团队会话时改为与宿主 webhook 模板同法，从 `workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 取**规范化主目录**写入 `meta.cwd`，旧宿主回退 `workspace.path`；包声明补 `^0.4.0-rc.1`。**先完成源码核对与本地套件验证，随后在同日的 0.4.0-rc.1 运行实例上补做真机验收并通过（见下）。**
+
+**修了什么**
+
+- **工作区规范化目录（`lib/team-session-creation.js`）**：`createRootAgent` 不再直接读 `workspace.path`（0.4 的 `Workspace` 域对象已没有这个字段）。新增 `workspaceCreateCwd(ctx, workspace)`：当 `workspace.defaultEnvironmentId` 是非空字符串且 `workspaceRegistry.environments.mainDirectory` 可用时，取 `environments.mainDirectory(defaultEnvironmentId)`；旧宿主（0.3 及以前）没有 `environments` 时回退 `workspace.path`。workspace 服务在场却 `create()` 返回空（`undefined` / `null`）或两代形状都取不到非空目录时，在 `agents.create` 之前抛出具名错误，绝不当作「服务缺席」用调用方原始 cwd 建会话。成功路径的 `workspaceRegistry.create(cwd)` → `agents.create(meta.cwd=规范化目录)` → `attachSession(sessionId)` → `sessionTitle.rename` 与失败回滚时序不变。
+- **包声明（`package.json`）**：7 条 `@deepseek-ai/dsh-*` peer 均追加 `|| ^0.4.0-rc.1`（既有 0.1–0.3 分支保留）；`@deepseek-ai/cordis` 保持 `^4.0.1`（宿主 vendored 4.3.0 满足）；`engines.dsh: ">=0.2.0-rc.1"` 不动——用宿主 0.4.0-rc.1 自己的 `evaluatePluginCompatibility(manifest)` 实跑返回 `undefined`（通过，engines-first 下 peer 不参与闸门，peer 补分支用于 npm 声明与 engines 缺席时兜底）。版本抬升到 `0.9.0`，新增脚本 `test:adaptation:040`。
+- **测试面**：新增 `test/adaptation-040.test.mjs` 的 A1–A5（peer 区间 / 0.4 形状行为 / 旧 `workspace.path` 兼容 / 两代形状都取不到目录时 fail-visible / 服务在场但 `create()` resolve `undefined` 时不得当作服务缺席）。`host-half.test.mjs` 的 `makeWorkspaceRegistry` 默认改镜像 **0.4 域形状**（Workspace 无 `path`，带 `defaultEnvironmentId`，registry 提供 `environments.mainDirectory`，内部记录规范化路径供 attach/meta 对照）；旧形状回退仅由 `adaptation-040` A3 的独立夹具覆盖（host-half 不保留未使用的旧形状旋钮）。断言条数不变（1859）；既有 `meta.cwd` 断言与一条继任者判据标题按同一行为改述为「来自 workspace 的规范化主目录」。
+- **入口注释与合规档**：`lib/index.js` 只改两处过期注释——文件头英文段（`feeds its environment-resolved main directory into meta.cwd`）与 `buildTeamSessionCreateOptions` 的 JSDoc（`cwd` 由 `createRootAgent` 传入：0.4 起取 registry 的 `environments.mainDirectory(...)`）；字节 **261,392 → 261,482 B**（仍 < 262,144，余量 **662 B**）；`docs/2026-10-15-store-compliance.md` §一 peer/engines 声明与 §六现行字节读数同批刷新。
+- **其余宿主 0.4 变更的核对结论**（逐条证据见 `docs/verification-log.md` 的 2026-12-27 节）：新增 56 份升级指南筛出与插件相关的 `workspace-environment` 等项；实际调用面中 `defineTool` / `ToolRunContext`、`sessionQuery` 的 list/read/filter/title/surface、`sessionProjections.getProjections` / `stateOf`、`sessionReferenceResolver.prepare` 五参、`agent/pre-step`（含 `modelSelection`）、`systemPrompt.section/context/getSectionOrder/getContextOrder`（`TEAM_POLICY` 仍在、order 130 仍空闲）、HTTP 路由 `auth` / 三参 handler / `connection.admit` 的 `{peer|rejection}`、`agentTeams.isEnabled(agent)`、`userQuestions.ask`、`agentPresets.resolve/mount/acquireScope`、`permissionPresets.current/set`、`sessionTitle.rename`、`agents.create/resume`、relay 消息 `agent-message` 三元组、Client 的 slots / 活动项 / `WorkspaceView.path` / `SessionListState.ids·byId` 均保持兼容或仅加性变化。`ctx.agents.roots` 在 0.3 与 0.4 都不存在，插件已有 `origin === "subagent"` 兜底（非本次新断裂）。
+
+**验证**
+
+- **修前必红**：`node test/adaptation-040.test.mjs` 的 A1–A4 首轮 ⇒ `PASS 1 / 4 · FAIL 3`（exit 1）：A1 七条 peer 缺 `^0.4.0-rc.1`；A2 旧实现读 0.4 形状 Workspace 的 `path` 被 getter 拒绝，原文 `0.4 Workspace.path was removed; plugin must not read it`；A4 旧实现两代形状都没有时未拒绝、继续 `agents.create`。A3 旧 `workspace.path` 分支当时绿。补 A5（评审 🟡#1：服务在场但 `create()` resolve `undefined` 被当成服务缺席）后、修 `openTeamSessionWorkspace` 前再跑 ⇒ `PASS 4 / 5 · FAIL 1`（唯一红 A5：`workspaceRegistry.create() 返回 undefined（服务在场）时应抛错（不能静默用原始 cwd 建会话）`）。
+- **修后全绿**：同一命令 ⇒ `PASS 5 / 5 · FAIL 0`（exit 0）。`node host-half.test.mjs` ⇒ `ALL PASS` / `assertion total: 1859 (failed: 0)` / `EXIT=0`；`node client-half.test.mjs` ⇒ `ALL PASS` / `assertion total: 379 (failed: 0)` / `EXIT=0`。宿主 0.4.0-rc.1 `evaluatePluginCompatibility(manifest)` ⇒ `undefined`。
+- **真机验收（2026-12-27 17:00，用户更新宿主后补入）**：新运行实例 `http://127.0.0.1:60399`。`contractWatch` ⇒ `platformVersion=0.4.0-rc.1`（`plugin-manager` → `@deepseek-ai/dsh-base@0.4.0-rc.1`）、10/10 静态锁 ok；`team_link_status` / `team_link_list_sessions` / `team_link_roster` 实调成功。HTTP：未认证 export/panel/POST alerting/GET alerting 均 **401**、未知路径 **404**；已认证 export **200**（md，986,941 B）、panel **200**（JSON `ok:true`，14,598 B）、alerting GET **405** `allow:POST`、非法 POST **400**。真发 `/team_session n=1 team=accept040 roles=worker-smoke` 并确认创建 ⇒ `accept040` 两角色在册（创建者 `session-3f9fc69c…` 自举 coordinator，worker=`team-link-accept040-worker-smoke-f6b8385a`）；导出该 worker 的 session JSON ⇒ `version:4`、`cwd=G:\Code\dsh-plugins\dsh-team-link`、`agentPreset:"ptc"`，事件 seq 3 标题 `accept040 · worker-smoke`，并出现在 `dsh-team-link` 工作区侧栏（挂载）。在 worker 实发含 `https://example.invalid/s/session-5dfc8a01…` 的用户消息 ⇒ 回复 `深链验收已收到。`，导出事件 seq 26 为 `source.kind="session-reference"`、`capturedFormatVersion=4`、`capturedThroughSeq=352`、`truncated=false`，seq 27 已归一为 `@session-5dfc8a01…`。真实 Web 前端会话面板实见「团队待办」1 项与「团队名册」2 项；「会话工具」弹窗展开后实见提醒设置（失联阈值 30 分钟 / 接近比例 80% / 提醒间隔 0 / 静音 / 隐藏成员 / 保存）。证据与 4 张真实截图记入 `docs/verification-log.md` 的 2026-12-27 17:00 节；本轮为代理登录浏览器自动眼视（非用户肉眼）。
+- **一条环境读数**：`node test/adaptation-030.test.mjs` 本轮在本机为 `PASS 7 / 8 · FAIL 1`，唯一红是 A9 本地台账哨兵（`.thincoder/tasks.json` 没有历史 `t-22/t-23`；基线同样红），A1–A5 七条全绿；属本地任务台账状态，不是本轮代码回归，旧脚本未改。
+
+---
+
 ## 0.8.0 — 2026-12-13/14（团队信息进会话面板 ＋ 可配置提醒（D7）＋ 只读载荷结构化 ＋ 旧面板两处观感修正）
 
 **一句话**：把「团队待办」「团队名册」搬进 DSH **会话面板的原生活动段**（成员才看得到、成员内稳定显示），为此给只读面板载荷加了**收件段**与**四组结构化行**（既有给人看的文字一字未改）；顺手修掉旧「会话工具」弹窗两根滚动条叠满整屏、以及存储落点那句会吓人的「重启即失」。**四条真机眼视已由用户在 0.3.0-rc.1 桌面逐条确认。**
