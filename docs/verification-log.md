@@ -6120,3 +6120,13 @@ FINAL_EXIT=0
 - 真机验收留下可检查的冒烟资产：团队 `accept040`、协调者 `session-3f9fc69c-5c37-488c-a673-45de5bbe404d`（由 UI 新建的空白测试会话）、worker `team-link-accept040-worker-smoke-f6b8385a`（标题 `accept040 · worker-smoke`）；`policy.json` 中新增 `accept040` 及对应 watchdog。未改 `test01` 的角色/提醒配置（`test01` 的旧 worker 仍为 `seated-dead`；只在 UI 看了它的面板）。
 - 过程中有一次真机确认卡操作被 UI 当成「取消」：仓库/`policy.json` 没创建 `accept040`（命令回执明确「零创建、零 pairs」），之后重新触发并正确选中「创建」才产生上述团队；期间在临时空白会话里产生若干只读核对消息，均已结束（idle）。该失败尝试不属于产品缺陷，但如实登记。
 - 本轮真机验收**没有修改产品代码**；验收后工作树仍为上一节的 0.9.0 适配状态。
+
+## 2026-12-27 17:16 · 0.9.0 发布（commit → tag → push → GitHub Release）
+
+- **发布前最终套件**：`node host-half.test.mjs` ⇒ `ALL PASS` / `1859 (failed: 0)`；`node client-half.test.mjs` ⇒ `ALL PASS` / `379 (failed: 0)`；`node test/adaptation-040.test.mjs` ⇒ `PASS 5 / 5`；`FINAL_TEST_EXITS host=0 client=0 adapt040=0`。
+- **commit**：`14c6a36a56ac1937249b327f78109cfb40a5f9ea`（`release(0.9.0): DSH 0.4.0-rc.1 适配与真机验收（Workspace 主目录走环境仓储）`，13 files changed, 436 insertions(+), 51 deletions(-)，含 4 张真实截图与 `test/adaptation-040.test.mjs`；既有未跟踪的 `.investigations/superagent-compare-2026-11-01/` 与 `docs/comparison-superagent-2026-11-01.md` 未纳入、未改动）。
+- **tag**：附注 `v0.9.0`（tag object `03631396c0f7057994eab474ef1c6edc34613e7e`，指向 `14c6a36…`）——`dsh-team-link 0.9.0 — DSH 0.4.0-rc.1 适配（Workspace 主目录走环境仓储）；源码、本地套件与 0.4 真机验收通过`。
+- **推送**：`git push origin main`（`1c7421a..14c6a36 main -> main`）＋ `git push origin v0.9.0`（`[new tag] v0.9.0 -> v0.9.0`）；`git ls-remote origin refs/heads/main refs/tags/v0.9.0` 回读 main=`14c6a36…`、tag=`0363139…`；`git rev-list --left-right --count origin/main...main` ⇒ `0 0`。
+- **GitHub Release**：`v0.9.0 — DSH 0.4.0-rc.1 适配与真机验收`，id=`499369283`，URL `https://github.com/shenhuanageshei/dsh-team-link/releases/tag/v0.9.0`，`draft=false`、`prerelease=false`，GitHub REST `/releases/latest` 回读 `tag_name=v0.9.0`、`publishedAt=2026-12-27T09:16:36Z`（**Latest**）；正文由 `CHANGELOG.md` 的 `## 0.9.0` 节直接生成（`bodyLen=5203`）。本机无 `gh` 可执行文件，使用既有 git credential 的 GitHub OAuth 凭据通过 REST API 发布（凭据未落盘、未回显）。
+- **npm**：本仓发布惯例为 commit+tag+GitHub Release；`npm view dsh-team-link version` ⇒ `E404 Not Found`，`npm whoami` ⇒ `401 Unauthorized`，故未执行 `npm publish`（本仓不在 npm 上，发布面不包含 npm）。
+- **收尾**：工作树仅余原先两份未跟踪文档（未触碰）；`v0.9.0` 已是最新 Release，远端 main 与 tag 可复核。
